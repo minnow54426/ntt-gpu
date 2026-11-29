@@ -17,7 +17,7 @@ acceptance checks pass.
 Target OpenFHE 1.6.1 and N=65536. Use the RTX 4080 SUPER for development and
 retain the RTX 5090 as a hardware validation target. Baseline
 benchmarks also span N=4096–65536 and 30/50/55/60-bit primes in `uint64_t`.
-Last reviewed: 2026-11-28 (Asia/Shanghai).
+Last reviewed: 2026-11-29 (Asia/Shanghai).
 
 ## Live tracker
 
@@ -39,6 +39,10 @@ The [expanded Hybrid fixture](openfhe-hybrid-operation-graph.md#broader-offline-
 adds offline coverage across three prime settings, digit group sizes 1/2/3
 and all five active levels. Its native CUDA gate is queued; this preparation
 does not advance the working-day or phase gates.
+
+The [November 29 handoff](journal/2026-11-29.md) includes that matrix at frozen
+source `cd3b2f2`. Matching offline builds, inputs, archive restoration and the
+full batch plan are verified. GPU execution remains queued.
 
 See the [next GPU rental queue](next-gpu-rental.md) for the offline work and
 the order of the bundled native checks.

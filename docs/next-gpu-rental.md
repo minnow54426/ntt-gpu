@@ -16,12 +16,12 @@ Keep results tied to their source revision and exact card. See the
 for measured results. This page is the current procedure; older journals are
 dated records.
 
-The [November 28 handoff](journal/2026-11-28.md) freezes refactored source
-`4fb89d7` with matching offline builds, checked inputs and a verified restore
-and batch plan. It remains a snapshot of that original queue. The subsequent
-[21-case Hybrid parameter gate](openfhe-hybrid-operation-graph.md#broader-offline-parameter-checks)
-needs a new handoff from the updated source before rental; do not combine its
-results with build records from `4fb89d7`.
+The [November 29 handoff](journal/2026-11-29.md) freezes source `cd3b2f2`,
+including the [21-case Hybrid parameter gate](openfhe-hybrid-operation-graph.md#broader-offline-parameter-checks).
+Its matching offline builds, checked inputs, fresh source restore and complete
+batch plan are verified. Use the manifest's frozen revision for this batch;
+later documentation-only commits do not change it. Earlier archives retain
+their original revisions and evidence.
 
 ## Commands to prepare before provisioning
 
