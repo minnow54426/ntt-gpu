@@ -15,7 +15,8 @@ program that performs operations on a selected device. [D7](openfhe-representati
 defines the arrays, [D8](openfhe-hybrid-operation-graph.md) defines Hybrid
 operations, and [the ADR](architecture-decision.md) accepts the design.
 The separate [resident prototype](resident-operation-chain.md) implements a
-bounded subset; the full backend, cache and OpenFHE adapter remain proposed.
+bounded subset; the full backend, device cache and production OpenFHE dispatch
+remain proposed.
 
 ## 1. What D9 delivers
 
@@ -248,8 +249,9 @@ under a lock. Other requests share that entry instead of uploading it again.
 Consumers on another stream wait for its upload event. Each reader keeps
 the entry alive until its own work finishes. A least-recently-used (LRU)
 policy may remove old entries only when no caller or GPU work still uses them.
-The proposal contains equality/validation rules and retirement checks, not an
-implemented cache, uploader, hash table or LRU policy.
+These are device-cache requirements. The separate host-table coordinator below
+implements CPU construction and admission; device upload and retirement remain
+unimplemented.
 
 The abstract API exposes `cache_stats()`, `set_cache_budget(bytes)`, and
 `trim_cache()`. Statistics count allocated cache bytes including pending uploads,
@@ -269,6 +271,43 @@ is permitted only when that input/context is unchanged and each key matches
 the same Q/P/α context; the digits do not depend on a particular key's A/B data.
 A private registry must also validate that the referenced source exists and
 has the claimed layout.
+
+### Offline host-table cache
+
+[`HostPlanCache`](../include/ntt/host_plan_cache.hpp) is an experimental,
+thread-safe coordinator for immutable **CPU tables**. It accepts the NTT and
+digit-extension keys above and compares their complete semantic identities.
+Equivalent parameter snapshots share an entry even when their addresses differ.
+ModDown, evaluation-key material and hoisted ciphertext data are outside this API.
+
+`acquire(key, reserved_bytes)` reserves payload credits and returns a read-only
+lease. Only the first caller receives a construction ticket. Later callers
+share the pending entry. The ticket copies a private snapshot at `commit`,
+so changing the caller's original vector cannot change cached values. Readers
+can check readiness or wait with an explicit timeout; admission itself never
+waits for the caller to release another lease.
+Repeated lookups use the same reservation for a given key.
+`wait_for` reports that construction finished, including failure; `values()`
+then returns the table or rethrows the construction error.
+
+Keep a lease while using its borrowed values, including queued CPU work.
+Only ready, unleased entries can be evicted in least-recently-used order.
+Failed or abandoned construction wakes readers and returns its reservation;
+a retry cannot change an older failed lease. Closing admission rejects pending
+construction while retaining ready tables and credits until their readers finish.
+
+The default payload budget is 256 MiB with at most 1,024 cached entries.
+Pending reservations count against the budget. Published tables charge their
+actual vector capacity, and pinned bytes count each entry once. A failed budget
+reduction changes neither the budget nor eligible entries. `trim()` reports the
+capacity bytes actually deallocated, not estimated table size or operating-system
+RSS. Metadata and caller-owned construction scratch are outside this payload budget.
+
+The [host tests](../tests/host_plan_cache_tests.cpp) exercise concurrent lookup,
+budget pressure, close/publication races, private snapshots and real packed
+conversion tables. This is B07 preparation. It is not a CUDA table cache or
+an implementation of the proposed `Backend`; device upload events, device/staging
+budgets and failed-context retirement still need integration and native evidence.
 
 ## 7. Budget the Hybrid lifetimes
 

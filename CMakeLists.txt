@@ -61,6 +61,13 @@ foreach(t ntt_basis_conversion_tests ntt_cli ntt_tests ntt_debug_example ntt_dev
 endforeach()
 
 enable_testing()
+find_package(Threads REQUIRED)
+add_executable(ntt_host_plan_cache_tests tests/host_plan_cache_tests.cpp)
+target_include_directories(ntt_host_plan_cache_tests PRIVATE include)
+target_link_libraries(ntt_host_plan_cache_tests PRIVATE Threads::Threads)
+target_compile_options(ntt_host_plan_cache_tests PRIVATE -Wall -Wextra -Werror)
+add_test(NAME host_plan_cache COMMAND ntt_host_plan_cache_tests)
+set_tests_properties(host_plan_cache PROPERTIES TIMEOUT 30)
 add_test(NAME resident_runtime_host COMMAND ntt_resident_tests)
 add_test(NAME benchmark_profile_ranges COMMAND ntt_benchmark_profile_tests)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

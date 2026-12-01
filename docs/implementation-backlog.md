@@ -220,6 +220,14 @@ exact cross-stream waits, event-generation handling and race tests pass.
 
 ### B07 — cache and memory admission
 
+December 1 offline preparation adds a
+[host-table cache coordinator](device-backend-contract.md#offline-host-table-cache)
+with one pending construction per semantic key, immutable snapshots, leases,
+LRU eviction and atomic payload-budget changes. It is a separate CPU component;
+the resident CUDA runtime does not use it. Device uploads, event/resource
+retirement, separate device/staging admission and B07 production acceptance
+remain open. D11/P2 and the phase counter do not advance.
+
 A plan contains reusable tables for an operation. Identify it with every
 parameter that affects its values. Allow only one pending upload per plan,
 and make later readers wait until it is ready. Keep it alive while callers

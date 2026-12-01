@@ -1,0 +1,328 @@
+#include "ntt/host_plan_cache.hpp"
+#include "ntt/resident_conversion.hpp"
+#include <atomic>
+#include <iostream>
+#include <latch>
+#include <thread>
+
+using namespace ntt::proposal;
+using ntt::experimental::HostPlanCache;
+using ntt::experimental::HostPlanKey;
+using namespace std::chrono_literals;
+namespace {
+std::atomic<size_t> checks{0};
+void check(bool condition, const char *message) {
+  ++checks;
+  if (!condition) throw std::runtime_error(message);
+}
+template<class F> void rejects(F operation, const char *message) {
+  ++checks;
+  try { operation(); } catch (const std::exception &) { return; }
+  throw std::runtime_error(message);
+}
+NttPlanKey key(uint32_t revision = 1) {
+  return {{0, 1}, 8, {{17, 3}}, Encoding::CanonicalU64,
+          TableConvention::NaturalPsiPowersInclusive, revision};
+}
+ParameterHandle parameters(size_t alpha = 2, uint64_t special = 193, bool change_inactive = false) {
+  std::vector<Tower> q;
+  for (auto prime : {17ULL, 97ULL, 113ULL}) q.push_back({prime, ntt::find_psi(prime, 8)});
+  if (change_inactive) q.back().psi = ntt::pow_mod(q.back().psi, 3, q.back().q);
+  return Parameters::create(8, q, {{special, ntt::find_psi(special, 8)}}, alpha);
+}
+ConversionPlanKey conversion(ParameterHandle p, size_t active = 2, size_t digit = 0) {
+  ConversionPlanKey result{{0, 1}, p, active, digit, {}, {}, 1};
+  const auto first = digit * p->alpha(), end = std::min(first + p->alpha(), active);
+  for (auto ref : qp_basis(*p, active)) {
+    if (ref.family == Family::Q && ref.index >= first && ref.index < end) result.from.push_back(ref);
+    else result.to.push_back(ref);
+  }
+  return result;
+}
+HostPlanCache::Lease ready(HostPlanCache &cache, HostPlanKey k, uint64_t value) {
+  auto request = cache.acquire(std::move(k), 8);
+  check(bool(request.builder), "missing expected construction ticket");
+  request.builder->commit({value});
+  return std::move(request.lease);
+}
+void pending_and_leases() {
+  HostPlanCache cache(16);
+  auto first = cache.acquire(key(), 16), second = cache.acquire(key(), 16);
+  check(first.builder && !second.builder, "same key must share one pending construction");
+  rejects([&] { first.lease.values(); }, "pending values must not escape");
+  check(!second.lease.wait_for(0ms), "pending wait is explicit and bounded");
+  auto copy = second.lease;
+  auto stats = cache.stats();
+  check(stats.allocated_bytes == 16 && stats.pinned_bytes == 16 && stats.pending == 1,
+        "shared leases count one payload and one pin charge");
+  first.builder->commit({3, 7});
+  check(copy.wait_for(1ms) && copy.values()[1] == 7 &&
+            copy.values().data() == first.lease.values().data(), "readers share immutable storage");
+  rejects([&] { first.builder->commit({9}); }, "consumed builder cannot publish again");
+  rejects([&] { cache.acquire(key(), 8); }, "same semantic key requires consistent reservation");
+  first.lease = {}; second.lease = {};
+  check(cache.trim() == 0 && copy.values()[0] == 3, "copied lease pins the table");
+  copy = {};
+  check(cache.stats().pinned_bytes == 0 && cache.trim() == 16 && cache.stats().entries == 0,
+        "trim returns actual freed payload bytes");
+}
+void concurrent_single_flight() {
+  constexpr size_t workers = 32;
+  HostPlanCache cache(64);
+  std::latch start(1), acquired(workers);
+  std::atomic<size_t> builders{0};
+  std::vector<std::jthread> threads;
+  std::mutex errors_mutex;
+  std::exception_ptr error;
+  for (size_t index = 0; index < workers; ++index) threads.emplace_back([&] {
+    bool counted = false;
+    start.wait();
+    try {
+      auto request = cache.acquire(key(), 64);
+      acquired.count_down(); counted = true;
+      if (request.builder) {
+        ++builders;
+        acquired.wait(); // Every thread has acquired its pending lease.
+        request.builder->commit(std::vector<uint64_t>(8, 29));
+      }
+      check(request.lease.wait_for(5s), "shared construction did not finish");
+      check(request.lease.values().size() == 8 && request.lease.values()[7] == 29,
+            "concurrent reader received wrong data");
+    } catch (...) {
+      if (!counted) acquired.count_down();
+      std::lock_guard lock(errors_mutex);
+      if (!error) error = std::current_exception();
+    }
+  });
+  start.count_down();
+  threads.clear(); // Join before examining results.
+  if (error) std::rethrow_exception(error);
+  check(builders == 1 && cache.stats().entries == 1 && cache.trim() == 64,
+        "concurrent lookup constructed more than once or retained leases");
+}
+void semantic_keys() {
+  HostPlanCache cache(512);
+  std::vector<NttPlanKey> keys{key()};
+  auto changed = key(); changed.device.ordinal = 1; keys.push_back(changed);
+  changed = key(); changed.device.session = 2; keys.push_back(changed);
+  changed = key(); changed.ordered_towers[0].psi = 10; keys.push_back(changed);
+  changed = key(2); keys.push_back(changed);
+  changed = key(); changed.tables = TableConvention::OpenFheBitReversed; keys.push_back(changed);
+  changed = key(); changed.n = 4; changed.ordered_towers[0].psi = 9; keys.push_back(changed);
+  changed = key(); changed.ordered_towers.push_back({97, 8}); keys.push_back(changed);
+  std::reverse(changed.ordered_towers.begin(), changed.ordered_towers.end()); keys.push_back(changed);
+  for (size_t index = 0; index < keys.size(); ++index) (void)ready(cache, keys[index], index);
+  for (size_t index = 0; index < keys.size(); ++index) {
+    auto hit = cache.acquire(keys[index], 8);
+    check(!hit.builder && hit.lease.values()[0] == index, "NTT semantic identity mixed tables");
+  }
+  changed = key(); changed.ordered_towers[0].psi = 1;
+  rejects([&] { cache.acquire(changed, 8); }, "invalid root accepted");
+  changed = key(0);
+  rejects([&] { cache.acquire(changed, 8); }, "missing arithmetic revision accepted");
+  auto bad_conversion = conversion(parameters()); bad_conversion.to.clear();
+  rejects([&] { cache.acquire(bad_conversion, 8); }, "invalid complement accepted");
+
+  std::vector<ConversionPlanKey> conversions{conversion(parameters()),
+      conversion(parameters(1)), conversion(parameters(), 1),
+      conversion(parameters(2, 241)), conversion(parameters(2, 193, true)),
+      conversion(parameters(), 3, 1)};
+  auto revision = conversions.front(); ++revision.rule_revision; conversions.push_back(revision);
+  for (size_t index = 0; index < conversions.size(); ++index)
+    (void)ready(cache, conversions[index], index + 100);
+  auto deep_copy = cache.acquire(conversion(parameters()), 8);
+  check(!deep_copy.builder && deep_copy.lease.values()[0] == 100,
+        "equal parameter snapshots must reuse values independent of pointer address");
+  for (size_t index = 0; index < conversions.size(); ++index) {
+    auto hit = cache.acquire(conversions[index], 8);
+    check(!hit.builder && hit.lease.values()[0] == index + 100, "conversion contexts aliased");
+  }
+}
+void lru_and_atomic_admission() {
+  HostPlanCache cache(24, 3);
+  (void)ready(cache, key(1), 1); (void)ready(cache, key(2), 2); (void)ready(cache, key(3), 3);
+  { auto touch = cache.acquire(key(1), 8); check(!touch.builder, "LRU touch missed"); }
+  (void)ready(cache, key(4), 4);
+  auto one = cache.acquire(key(1), 8), three = cache.acquire(key(3), 8);
+  check(!one.builder && !three.builder, "LRU removed a newer entry");
+  auto two = cache.acquire(key(2), 8);
+  check(bool(two.builder), "LRU failed to evict oldest entry");
+  two.builder->commit({2});
+  rejects([&] { cache.acquire(key(5), 8); }, "pinned entries must reject without waiting");
+  const auto before = cache.stats();
+  rejects([&] { cache.set_budget(8); }, "lowering budget through live leases must fail");
+  check(cache.stats().budget_bytes == before.budget_bytes &&
+            cache.stats().allocated_bytes == before.allocated_bytes, "failed reduction mutated budget");
+  one.lease = {}; three.lease = {}; two.lease = {};
+  check(cache.trim() == 24, "trim released wrong byte count");
+
+  auto pinned = ready(cache, key(1), 1);
+  (void)ready(cache, key(2), 2);
+  auto pending = cache.acquire(key(3), 8);
+  rejects([&] { cache.set_budget(8); }, "pending table must pin its reservation");
+  auto preserved = cache.acquire(key(2), 8);
+  check(!preserved.builder && cache.stats().allocated_bytes == 24,
+        "failed budget change evicted an eligible table");
+  preserved.lease = {}; pending.builder->commit({3}); pending.lease = {};
+  cache.set_budget(8);
+  check(cache.stats().budget_bytes == 8 && cache.stats().allocated_bytes == 8 &&
+            pinned.values()[0] == 1, "successful reduction must evict only eligible entries");
+  pinned = {}; check(cache.trim() == 8, "retained result lost its budget credit");
+
+  HostPlanCache entries(64, 1);
+  auto active = entries.acquire(key(), 8);
+  active.lease = {}; // The producer still owns a pending reservation.
+  check(entries.stats().pinned_bytes == 8 && entries.trim() == 0, "pending builder was evicted");
+  rejects([&] { entries.acquire(key(2), 8); }, "entry budget must reject a pending entry");
+  active.builder->fail();
+  (void)ready(entries, key(2), 2);
+  (void)ready(entries, key(3), 3);
+  check(entries.stats().entries == 1 && entries.trim() == 8, "entry limit did not evict ready data");
+}
+void capacity_failure_and_close() {
+  HostPlanCache cache(256);
+  std::vector<uint64_t> table; table.reserve(8); table.push_back(11);
+  const auto capacity_bytes = table.capacity() * sizeof(uint64_t);
+  auto request = cache.acquire(key(), capacity_bytes + 8);
+  request.builder->commit(table);
+  table[0] = 999;
+  check(request.lease.values()[0] == 11, "caller mutation changed the private snapshot");
+  check(cache.stats().allocated_bytes == capacity_bytes, "must charge capacity rather than size");
+  request.lease = {};
+  check(cache.trim() == capacity_bytes, "trim must return retained capacity, not reservation");
+  auto failed = cache.acquire(key(), 8), reader = cache.acquire(key(), 8);
+  failed.builder->fail(std::make_exception_ptr(std::runtime_error("packing failure")));
+  check(reader.lease.wait_for(1ms) && reader.lease.status() == HostPlanCache::Status::Failed &&
+            cache.stats().allocated_bytes == 0, "failure did not wake readers or return credit");
+  try { reader.lease.values(); throw std::logic_error("missing failure"); }
+  catch (const std::runtime_error &error) {
+    check(std::string(error.what()) == "packing failure", "original construction error was lost");
+  }
+  auto retry = cache.acquire(key(), 8);
+  rejects([&] { retry.builder->commit(std::vector<uint64_t>(2, 0)); }, "over-capacity table accepted");
+  retry.builder->commit({31});
+  rejects([&] { reader.lease.values(); }, "old failed lease observed a retry's table");
+  auto abandoned = cache.acquire(key(2), 8);
+  abandoned.builder.reset();
+  rejects([&] { abandoned.lease.values(); }, "abandoned construction remained pending");
+  auto closing = cache.acquire(key(3), 8);
+  cache.close(); cache.close();
+  check(closing.lease.wait_for(1ms), "close failed to wake pending readers");
+  rejects([&] { closing.builder->commit({8}); }, "closed construction could publish");
+  rejects([&] { cache.acquire(key(4), 8); }, "closed cache admitted new work");
+  check(cache.stats().allocated_bytes == 8 && retry.lease.values()[0] == 31,
+        "close must retain credits and data for ready readers");
+  retry.lease = {};
+  check(cache.stats().allocated_bytes == 0, "closed cache retained last result credit");
+  HostPlanCache::Lease surviving;
+  { HostPlanCache temporary(8); surviving = ready(temporary, key(), 49); }
+  check(surviving.values()[0] == 49, "lease must survive cache owner destruction");
+  rejects([] { HostPlanCache::Lease{}.values(); }, "empty lease must reject");
+  HostPlanCache moved(std::move(cache));
+  rejects([&] { cache.stats(); }, "moved cache must reject");
+  HostPlanCache zero(0);
+  rejects([&] { zero.acquire(key(), 8); }, "zero budget accepted payload");
+  rejects([] { HostPlanCache invalid(8, 0); }, "zero entry limit accepted");
+}
+void close_publication_race() {
+  for (size_t iteration = 0; iteration < 64; ++iteration) {
+    HostPlanCache cache(8);
+    auto request = cache.acquire(key(), 8);
+    std::latch start(1);
+    std::atomic<bool> committed{false};
+    std::exception_ptr error;
+    std::jthread publisher([&] {
+      start.wait();
+      try { request.builder->commit({73}); committed = true; }
+      catch (const ContractError &) { /* close won the race */ }
+      catch (...) { error = std::current_exception(); }
+    });
+    start.count_down(); cache.close(); publisher.join();
+    if (error) std::rethrow_exception(error);
+    check(request.lease.wait_for(1ms), "close/publication race left a pending result");
+    if (committed) {
+      check(request.lease.status() == HostPlanCache::Status::Ready &&
+                request.lease.values()[0] == 73 && cache.stats().allocated_bytes == 8,
+            "successful publication lost data or credits during close");
+    } else {
+      check(request.lease.status() == HostPlanCache::Status::Failed &&
+                cache.stats().allocated_bytes == 0, "failed publication retained credits");
+      rejects([&] { request.lease.values(); }, "failed publication exposed data");
+    }
+    request.lease = {};
+    check(cache.stats().allocated_bytes == 0, "racing close retained the last lease credit");
+  }
+}
+void concurrent_budget_pressure() {
+  HostPlanCache cache(64, 8);
+  std::latch start(1);
+  std::mutex errors_mutex;
+  std::exception_ptr error;
+  auto capture = [&] {
+    std::lock_guard lock(errors_mutex);
+    if (!error) error = std::current_exception();
+  };
+  std::vector<std::jthread> workers;
+  for (size_t worker = 0; worker < 8; ++worker) workers.emplace_back([&, worker] {
+    start.wait();
+    try {
+      for (size_t iteration = 0; iteration < 128; ++iteration) {
+        const uint32_t revision = (iteration + worker * 3) % 16 + 1;
+        std::optional<HostPlanCache::Request> request;
+        try { request.emplace(cache.acquire(key(revision), 8)); }
+        catch (const ContractError &) { continue; } // Bounded admission refusal.
+        if (request->builder) request->builder->commit({revision});
+        check(request->lease.wait_for(5s), "budget pressure stalled a producer");
+        check(request->lease.values()[0] == revision, "eviction changed a live reader's table");
+        const auto snapshot = cache.stats();
+        check(snapshot.allocated_bytes <= snapshot.budget_bytes &&
+                  snapshot.pinned_bytes <= snapshot.allocated_bytes,
+              "concurrent admission exceeded the ledger");
+      }
+    } catch (...) { capture(); }
+  });
+  std::jthread budgets([&] {
+    start.wait();
+    try {
+      for (size_t iteration = 0; iteration < 512; ++iteration) {
+        try { cache.set_budget(size_t(8) << (iteration % 4)); }
+        catch (const ContractError &) { /* Live pins prevent this reduction. */ }
+        if (iteration % 16 == 0) std::this_thread::yield();
+      }
+    } catch (...) { capture(); }
+  });
+  start.count_down(); workers.clear(); budgets.join();
+  if (error) std::rethrow_exception(error);
+  cache.trim();
+  check(cache.stats().allocated_bytes == 0 && cache.stats().entries == 0,
+        "completed concurrent work retained a table or pending reservation");
+}
+void real_conversion_table() {
+  const auto p = parameters();
+  const ntt::ApproximateBasisPlan plan({17, 97}, {193});
+  const auto expected_table = ntt::resident::detail::pack_basis(plan);
+  HostPlanCache cache(expected_table.capacity() * sizeof(uint64_t));
+  auto request = cache.acquire(conversion(p), expected_table.capacity() * sizeof(uint64_t));
+  request.builder->commit(ntt::resident::detail::pack_basis(plan));
+  auto reuse = cache.acquire(conversion(parameters()), expected_table.capacity() * sizeof(uint64_t));
+  check(!reuse.builder, "packed conversion table was not reused");
+  std::vector<uint64_t> input(16);
+  for (size_t i = 0; i < 8; ++i) { input[i] = (i * 7) % 17; input[i + 8] = (i * 43) % 97; }
+  const auto expected = plan.convert(8, input);
+  for (size_t i = 0; i < 8; ++i)
+    check(ntt::resident::detail::resident_basis_value(input.data(), 8, i, 2, 1,
+              reuse.lease.values().data()) == expected[i], "cached packed table changed conversion residues");
+}
+} // namespace
+int main() {
+  try {
+    pending_and_leases(); concurrent_single_flight(); semantic_keys();
+    lru_and_atomic_admission(); capacity_failure_and_close(); close_publication_race();
+    concurrent_budget_pressure(); real_conversion_table();
+    std::cout << "HOST PLAN CACHE PASS: " << checks.load()
+              << " checks; CPU tables only, no CUDA upload or GPU execution\n";
+    return 0;
+  } catch (const std::exception &error) {
+    std::cerr << "HOST PLAN CACHE FAILED: " << error.what() << '\n'; return 1;
+  }
+}

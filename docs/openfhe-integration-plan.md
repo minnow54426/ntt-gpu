@@ -17,7 +17,7 @@ acceptance checks pass.
 Target OpenFHE 1.6.1 and N=65536. Use the RTX 4080 SUPER for development and
 retain the RTX 5090 as a hardware validation target. Baseline
 benchmarks also span N=4096–65536 and 30/50/55/60-bit primes in `uint64_t`.
-Last reviewed: 2026-11-29 (Asia/Shanghai).
+Last reviewed: 2026-12-01 (Asia/Shanghai).
 
 ## Live tracker
 
@@ -43,6 +43,10 @@ does not advance the working-day or phase gates.
 The [November 29 handoff](journal/2026-11-29.md) includes that matrix at frozen
 source `cd3b2f2`. Matching offline builds, inputs, archive restoration and the
 full batch plan are verified. GPU execution remains queued.
+
+The [host-table cache prototype](device-backend-contract.md#offline-host-table-cache)
+prepares B07's shared construction, leases and memory-admission rules on CPU.
+It is separate from CUDA dispatch and does not close a native or production gate.
 
 See the [next GPU rental queue](next-gpu-rental.md) for the offline work and
 the order of the bundled native checks.

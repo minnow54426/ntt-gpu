@@ -413,6 +413,14 @@ class SessionTests(unittest.TestCase):
                 self.assertIn(name, report['error'])
                 self.assertFalse(any('--output-on-failure' in command for command in commands))
 
+    def test_host_plan_cache_registration_is_required(self):
+        for mode in ['cpu', 'offline', 'gpu']:
+            with self.subTest(mode=mode):
+                code, report, commands = self.scenario(mode=mode, missing_test='host_plan_cache')
+                self.assertEqual(code, 1)
+                self.assertIn('host_plan_cache', report['error'])
+                self.assertFalse(any('--output-on-failure' in command for command in commands))
+
     def test_gpu_only_keeps_native_gates_and_sanitizers_but_omits_cpu_measurements(self):
         code, report, commands = self.scenario(mode='gpu', scope='gpu')
         self.assertEqual(code, 0)
