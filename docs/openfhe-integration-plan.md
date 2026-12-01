@@ -25,7 +25,7 @@ Last reviewed: 2026-12-01 (Asia/Shanghai).
 |---|---|
 | Working day | **D11** |
 | Active phase | **P2 — first RTX GPU baseline (Ada diagnostic passed)** |
-| Active task | Use the RTX 4080 SUPER for routine native checks and tuning while RTX 5090 access is limited |
+| Active task | Use RTX 4080-class Ada cards for routine native checks and tuning while RTX 5090 access is limited |
 | Next gate | P2: compare CUDA and OpenFHE answers on real hardware, then record the GPU and baseline measurements (D11–D15) |
 | Overall state | In progress; the temporary Ada GPU was tested, while primary-device and other required P2 checks remain unfinished |
 
@@ -35,14 +35,11 @@ captures. Group twiddles consistently improved NTT device-event timings.
 Public-call timing varied by workload, and the rental blocked performance
 counters. P2/D11 remains open.
 
-The [expanded Hybrid fixture](openfhe-hybrid-operation-graph.md#broader-offline-parameter-checks)
-adds offline coverage across three prime settings, digit group sizes 1/2/3
-and all five active levels. Its native CUDA gate is queued; this preparation
-does not advance the working-day or phase gates.
-
-The [November 29 handoff](journal/2026-11-29.md) includes that matrix at frozen
-source `cd3b2f2`. Matching offline builds, inputs, archive restoration and the
-full batch plan are verified. GPU execution remains queued.
+The [December 1 RTX 4080 run](journal/2026-12-01.md#run-the-frozen-validation-batch-on-an-rtx-4080)
+used frozen source `cd3b2f2` from the November 29 handoff. Both schedules
+passed the expanded Hybrid fixture, including three prime settings, digit
+group sizes 1/2/3 and all five active levels. Timing and Nsight Systems
+records are available. RTX 5090 validation and hardware counters remain open.
 
 The [host-table cache prototype](device-backend-contract.md#offline-host-table-cache)
 prepares B07's shared construction, leases and memory-admission rules on CPU.

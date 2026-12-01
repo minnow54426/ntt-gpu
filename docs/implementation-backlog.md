@@ -293,16 +293,17 @@ sanitizer and performance evidence before the P5 production gate.
 
 The resident Hybrid core has host comparisons against pinned OpenFHE for
 digit precompute, key packing at reduced levels, B/A accumulation and
-ModDown. The rental batch queues the same exact-array checks on CUDA.
+ModDown. The December 1 RTX 4080 batch passed the same exact-array checks on
+both CUDA schedules at frozen source `cd3b2f2`.
 Production key lifetime, hoisted-digit caching and OpenFHE dispatch remain
 separate deliverables.
 
 The [offline parameter matrix](openfhe-hybrid-operation-graph.md#broader-offline-parameter-checks)
 adds 21 exact-array cases across three prime configurations, digit group
 sizes 1/2/3 and all five active levels. Six cases use generated keys at the
-level endpoints. It exercises both adapters at every level; the matching
-native CUDA gate remains queued. This supplements the fixed fixture without
-closing B10 or the production parameter/key matrix.
+level endpoints. It exercises both adapters at every level. The matching
+native CUDA fixture passed in the December 1 batch. B10 and the production
+parameter/key coverage remain open.
 
 An explicit Hybrid-core adapter now imports OpenFHE polynomials and keys and
 returns the two Q contributions as OpenFHE objects. The opt-in ciphertext

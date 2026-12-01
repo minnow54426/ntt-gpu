@@ -8,12 +8,11 @@ the set of primes representing each coefficient, and Hybrid key switching,
 which uses these operations to change a ciphertext's key representation.
 Finally connect the GPU implementation to the OpenFHE cryptography library.
 
-**What works:** the CPU reference and recorded Ada GPU runs agree with pinned
-OpenFHE. The [November 24 run](docs/paired-ntt-native-analysis.md#what-changed-in-the-november-24-ada-results)
-also checked resident ModUp/ModDown. The newer Hybrid adapters pass CPU checks
-and compile for CUDA; their native validation remains queued.
-**Next:** use RTX 4080 SUPER for the prepared batch and retain RTX 5090 for
-target validation. The main workload has 65,536 coefficients.
+**What works:** the [December 1 RTX 4080 run](docs/paired-ntt-native-analysis.md#december-1-rtx-4080-results)
+matched pinned OpenFHE for NTT, resident ModUp/ModDown, and Hybrid key
+switching, relinearization and rotations on the frozen revision.
+**Next:** continue tuning on Ada and validate the RTX 5090 separately.
+The main workload has 65,536 coefficients.
 
 ## Build & test
 
@@ -103,15 +102,15 @@ The [resident operation-chain prototype](docs/resident-operation-chain.md) adds
 polynomial handles whose inputs cannot be changed, one ordered GPU work queue
 (a stream), and temporary CPU buffers owned by the session. A limited operation
 log retains resources needed by unfinished work. Its host transport passes exact
-OpenFHE comparisons. Recorded Ada runs checked the earlier CUDA paths; updated
-runtime and Hybrid code needs another native run. Production integration remains
-planned.
+OpenFHE comparisons. The December 1 RTX 4080 run checked the frozen CUDA
+runtime and Hybrid paths. Work on production integration continues.
 
 The [resident basis-conversion path](docs/basis-conversion-preparation.md#keep-modup-and-moddown-in-the-resident-chain)
 composes ModUp and ModDown without intermediate downloads and has recorded
 native Ada evidence. The [opt-in Hybrid adapters](include/ntt/openfhe_hybrid_adapter.hpp)
-add transactional key switching, relinearization and rotations. Production
-integration, native validation of the newer adapters and tuning remain open.
+add transactional key switching, relinearization and rotations. Native
+comparison passed on the frozen RTX 4080 revision. Production integration
+and tuning remain open.
 
 Both backends use the same negacyclic transform convention:
 

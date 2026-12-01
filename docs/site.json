@@ -11,7 +11,7 @@
       "summary": "Build the CPU version first and learn which GPU results have been checked.",
       "takeaways": [
         "You can build and test this project without a GPU. Start with the CPU commands and the eight-value debugging example.",
-        "Recorded Ada runs checked resident NTT and conversion. Newer runtime and Hybrid code needs another native run; RTX 5090 acceptance remains open."
+        "The December 1 RTX 4080 run verified resident NTT, conversion and Hybrid on the frozen revision. RTX 5090 validation remains open."
       ],
       "next_page": "vscode-debugging.html",
       "prerequisite": "No GPU or prior project setup is required.",
@@ -119,7 +119,7 @@
       "summary": "Keep intermediate arrays on the GPU while composing polynomial operations.",
       "takeaways": [
         "Upload two polynomials, transform both, multiply matching evaluations, inverse-transform, then download only the final result.",
-        "The prototype preserves inputs and retains queued buffers. Recorded Ada runs checked earlier versions; updated runtime and Hybrid paths need native validation."
+        "The prototype preserves inputs and retains queued buffers. The December 1 RTX 4080 run checked the frozen resident runtime and Hybrid paths."
       ],
       "next_page": "implementation-backlog.html",
       "prerequisite": "Know when uploads, downloads and temporary buffers occur.",
@@ -151,7 +151,7 @@
       "summary": "Follow the arrays and source code in OpenFHE Hybrid key switching.",
       "takeaways": [
         "Hybrid key switching groups prime towers into digits, adds auxiliary prime towers, multiplies by key arrays, and reduces two accumulated outputs.",
-        "The operation order affects the arrays. Host fixtures compare the prototype and opt-in adapters with OpenFHE; native Hybrid checks remain queued."
+        "The operation order affects the arrays. Native RTX 4080 fixtures matched pinned OpenFHE for the frozen Hybrid prototype and adapters."
       ],
       "next_page": "device-backend-contract.html",
       "prerequisite": "Know how OpenFHE orders prime towers and marks polynomial formats.",
@@ -387,7 +387,7 @@
       "summary": "Finish builds and CPU checks before paying for GPU time.",
       "takeaways": [
         "Use a CPU machine to install dependencies, compile code and prepare tests. Rent a GPU to run device checks and collect measurements.",
-        "Earlier Ada results apply to their recorded revisions. Prepare the updated runtime and Hybrid checks locally, then run their native gates on the rental."
+        "Prepare inputs and check the build locally. Native results are tied to the tested source revision and GPU."
       ],
       "next_page": "offline-test-tooling.html",
       "prerequisite": "Have a working CPU build. Hardware is only needed for the native checks.",

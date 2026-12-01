@@ -19,8 +19,9 @@ also denotes the product of those primes.
 
 [The CPU tests](../tests/openfhe_hybrid_tests.cpp) compare real OpenFHE PKE
 arrays with an independent unreduced-CRT formula. The resident prototype and
-opt-in adapter implement the graph; their newer Hybrid CUDA path still needs
-native validation. Source excerpts are © 2022 OpenFHE,
+opt-in adapter implement the graph. The frozen `cd3b2f2` CUDA path passed
+the [December 1 RTX 4080 checks](journal/2026-12-01.md#run-the-frozen-validation-batch-on-an-rtx-4080).
+Source excerpts are © 2022 OpenFHE,
 under [BSD 2-Clause](site-assets/licenses/OpenFHE-BSD-2-Clause.txt).
 
 ## 1. Read the complete path
@@ -81,7 +82,8 @@ reduces each channel to active Q. The API returns B and A by name.
 The host transport compares every digit, both QP contributions, and both
 ModDown outputs with pinned OpenFHE. Key packing uploads each active key
 channel once, and the operation chain leaves its intermediates resident.
-The `resident_cuda_hybrid_exact` fixture is queued for native verification.
+The `resident_cuda_hybrid_exact` fixture passed on both CUDA schedules in
+the December 1 run.
 
 The [opt-in OpenFHE adapter](../include/ntt/openfhe_hybrid_adapter.hpp)
 accepts an evaluation-form `DCRTPoly` and its CKKS Hybrid evaluation key.
@@ -470,10 +472,9 @@ the intermediate conversion steps. Both the core adapter and ciphertext
 wrapper run at every tested level.
 
 Run `ntt_openfhe_hybrid --parameter-matrix` for the host check. The matching
-`resident_cuda_hybrid_parameter_matrix` CTest uses the CUDA transport and is
-queued for the next rental. The collector requires both registered gates;
-host simulation does not establish native correctness. This matrix supplements
-the original fixtures; broader encrypted-operation and production coverage
+`resident_cuda_hybrid_parameter_matrix` CTest passed on both RTX 4080
+schedules with 209,059,840 residue comparisons each. This supplements the
+original fixtures. Broader encrypted-operation and production coverage
 remain open.
 
 The [original D8 record](journal/2026-11-11.md) used Linux x86_64, GCC 14.2,

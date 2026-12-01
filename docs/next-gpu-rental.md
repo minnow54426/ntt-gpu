@@ -7,21 +7,24 @@ record it separately. RTX 5090 validation remains a later requirement.
 | Evidence | Current scope |
 |---|---|
 | November 24 Ada run | NTT, resident conversion and reference replay passed native checks; CUDA/NVTX tracing worked |
-| New Hybrid adapters | Key switching, relinearization and rotations pass CPU/OpenFHE comparisons and compile for CUDA; native checks remain queued |
-| Hardware counters | The November 24 AutoDL instance returned `ERR_NVGPUCTRPERM`; probe each new instance |
-| D11/P2 | Still open; offline preparation does not complete native acceptance |
+| December 1 RTX 4080 run | Frozen `cd3b2f2` passed native NTT, conversion and Hybrid on both schedules, all sanitizer checks, and paired rotation timing |
+| Hardware counters | The November 24 and December 1 instances returned `ERR_NVGPUCTRPERM`. Nsight Systems captured both sessions |
+| D11/P2 | RTX 5090 and counter acceptance remain open |
 
 Keep results tied to their source revision and exact card. See the
 [paired Ada analysis](paired-ntt-native-analysis.md#what-changed-in-the-november-24-ada-results)
 for measured results. This page is the current procedure; older journals are
 dated records.
 
+The [December 1 results](paired-ntt-native-analysis.md#december-1-rtx-4080-results)
+use a standard RTX 4080. Keep them separate from the RTX 4080 SUPER timings.
+
 The [November 29 handoff](journal/2026-11-29.md) freezes source `cd3b2f2`,
 including the [21-case Hybrid parameter gate](openfhe-hybrid-operation-graph.md#broader-offline-parameter-checks).
 Its matching offline builds, checked inputs, fresh source restore and complete
 batch plan are verified. Use the manifest's frozen revision for this batch;
-later documentation-only commits do not change it. Earlier archives retain
-their original revisions and evidence.
+later commits do not change it. The December 1 run used the same frozen
+source in a handoff targeting the standard RTX 4080.
 
 ## Commands to prepare before provisioning
 

@@ -1,5 +1,30 @@
 # Analyze the paired Ada NTT measurements
 
+## December 1 RTX 4080 results
+
+On a standard RTX 4080, both CUDA schedules passed the native correctness
+suite, including the 21-case Hybrid matrix, and all 56 sanitizer commands.
+The run used frozen source `cd3b2f2`, pinned OpenFHE, and CUDA 12.8.93.
+
+| Workload | Measured speedup |
+|---|---:|
+| Group-twiddle forward NTT, CUDA events | 1.50× |
+| Group-twiddle forward NTT, full public call | 1.17× |
+| Hoisted batch of four CKKS rotations, five active Q primes | 1.77× |
+| Hoisted batch of four CKKS rotations, three active Q primes | 1.74× |
+
+The NTT figures are medians across eight matched workloads. Rotation
+figures are median paired wall-time ratios for four individual calls
+versus one hoisted batch at N=65,536. Each level had ten measured pairs
+in alternating order, with exact OpenFHE reference comparisons outside
+the timer.
+
+Nsight Systems captured NTT and basis conversion, including the 40-tower
+case. Nsight Compute was blocked from accessing hardware counters. The
+[daily record](journal/2026-12-01.md#run-the-frozen-validation-batch-on-an-rtx-4080)
+documents the archive and verification. The sections below describe earlier
+RTX 4080 SUPER runs.
+
 The November 19 Ada sample favors group twiddles for device-event NTT
 timings. The median per-workload legacy/group ratios were 1.52 for forward,
 1.50 for inverse and 1.49 for fused multiplication. Host-call gains were
