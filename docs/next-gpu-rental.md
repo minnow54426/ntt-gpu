@@ -1,6 +1,8 @@
 # Bundle the next GPU session
 
 Use one prepared session to check answers, collect timings and export evidence.
+Run standalone CPU checks, input preparation and analysis off the rental.
+Build on compatible Linux before renting when possible.
 The working card is **RTX 4080 SUPER**. A standard RTX 4080 is also supported;
 record it separately. RTX 5090 validation remains a later requirement.
 
@@ -156,7 +158,7 @@ python3 scripts/gpu_rental_batch.py --mode gpu \
   --prepared-vectors /path/to/rental-handoff/prepared \
   --conversion-references /path/to/rental-handoff/prepared \
   --rotation-fixture /path/to/rental-handoff/rotation-benchmark.bin \
-  --extended-probes --same-host-cpu --defer-analysis \
+  --extended-probes --defer-analysis \
   --build-dir build/rental-next --output-dir bench-results-rental-next \
   --budget-minutes 120
 ```
@@ -175,7 +177,7 @@ after cutoff. **The script does not stop provider billing.**
 | 2 | Check both schedules before timing | Native OpenFHE comparisons, resident/Hybrid checks and selected sanitizer scopes |
 | 3 | Run the matched eight-workload matrix | 64 measurement jobs and 56 sanitizer commands across both schedules |
 | 4 | Run controlled NTT comparisons | Resident NTT repeat; 30/60-bit, 40-tower public-call repeats |
-| 5 | Compare CPU and GPU on this host | 48 additional measurement jobs, alternating CPU/public-call/device-event order across two passes |
+| 5 | Optional same-host comparison | 48 additional measurement jobs if a CPU baseline from this exact host is required |
 | 6 | Compare individual and hoisted rotations | Ordered pairs from the prepared OpenFHE fixture |
 | 7 | Capture operation profiles | Separate NTT/conversion captures and the 40-tower conversion timeline/SQLite export |
 | 8 | Export and verify | Raw records, hashes, analysis inputs and archive |
@@ -197,10 +199,10 @@ legacy/group/group/legacy order to expose drift.
 
 ### Compare CPU and GPU on the same rental host
 
-**Prepared offline on December 2; not measured yet.** Include `--same-host-cpu`
-in the planned GPU command. New handoffs include it automatically; older
-archives retain their frozen source and commands. Create a new handoff from
-the updated clean revision to run this comparison.
+The same-host comparison is optional. The default plan puts standalone
+OpenFHE timing on the local CPU. If the comparison requires the rental's CPU,
+add `--same-host-cpu` when planning a restored handoff or running the GPU
+batch. Older archives retain their frozen source and commands.
 
 The [comparison collector](../scripts/same_host_comparison.py) reuses the
 group-twiddle build after its native exactness and sanitizer gates pass.

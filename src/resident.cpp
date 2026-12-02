@@ -206,6 +206,14 @@ struct State : std::enable_shared_from_this<State> {
     return Polynomial(shared_from_this(), a, op, a->record.layout,
                        {a->record.token, 0, a->record.layout.towers.size(), a->record.layout.active_q});
   }
+  void upload_constants(Operation &op) {
+    auto &buffer = op.constants->buffer;
+    const auto &values = op.staging->values;
+    buffer = driver->allocate(values.size());
+    require(bool(buffer), "driver returned null resource");
+    driver->upload(*buffer, values);
+    ++parameter_uploads;
+  }
   // Inputs, staging and output reservation are already pinned by begin().
   // Keep allocation, enqueue, event recording and result construction under
   // the same failure guard, including a throw after a partial submission.
@@ -357,17 +365,11 @@ Polynomial Session::switch_basis(const Polynomial &input, const PolynomialLayout
   auto a = s.reserve(target);
   auto op = s.begin({input.allocation_, a}, {input.producer_}, waits, staging);
   op->constants = constants; // Retained before the first possible enqueue.
-  try {
-    op->event = s.driver->make_event();
-    a->buffer = s.driver->allocate(bytes(target) / sizeof(uint64_t));
-    constants->buffer = s.driver->allocate(packed.size());
-    require(bool(a->buffer) && bool(constants->buffer) && bool(op->event), "driver returned null resource");
-    s.driver->upload(*constants->buffer, staging->values); ++s.parameter_uploads;
-    s.driver->switch_basis(*a->buffer, *input.allocation_->buffer, s.offset(input),
+  return s.submit_output(a, op, [&](detail::Buffer &output) {
+    s.upload_constants(*op);
+    s.driver->switch_basis(output, *input.allocation_->buffer, s.offset(input),
                             *constants->buffer, input.layout_, target);
-    s.finish(op);
-    return s.output(a, op);
-  } catch (...) { s.fail(std::current_exception()); throw; }
+  });
 }
 Polynomial Session::join(std::span<const Polynomial> parts) {
   auto &s = open_state();
@@ -405,28 +407,22 @@ Polynomial Session::correct(const Polynomial &left, const Polynomial &right) {
   auto &s = open_state();
   s.check(left); s.check(right);
   const auto layout = pointwise_layout(left.layout_, right.layout_);
-  std::vector<uint64_t> packed;
-  for (auto t : layout.towers) packed.push_back(layout.parameters->tower(t).q);
-  const auto moduli = packed;
-  for (auto q : moduli)
-    packed.push_back(inv_mod(detail::special_prime_product(*layout.parameters, q), q));
-  auto staging = std::make_shared<detail::HostStorage>(s.budget, packed.size());
-  std::copy(packed.begin(), packed.end(), staging->values.begin());
-  auto constants = std::make_shared<detail::DeviceStorage>(s.budget, packed.size());
+  const size_t tower_count = layout.towers.size();
+  auto staging = std::make_shared<detail::HostStorage>(s.budget, 2 * tower_count);
+  for (size_t index = 0; index < tower_count; ++index) {
+    const auto q = layout.parameters->tower(layout.towers[index]).q;
+    staging->values[index] = q;
+    staging->values[tower_count + index] = inv_mod(detail::special_prime_product(*layout.parameters, q), q);
+  }
+  auto constants = std::make_shared<detail::DeviceStorage>(s.budget, staging->values.size());
   auto a = s.reserve(layout);
   auto op = s.begin({left.allocation_, right.allocation_, a}, {left.producer_, right.producer_}, {}, staging);
   op->constants = constants;
-  try {
-    op->event = s.driver->make_event();
-    a->buffer = s.driver->allocate(bytes(layout) / sizeof(uint64_t));
-    constants->buffer = s.driver->allocate(packed.size());
-    require(bool(a->buffer) && bool(constants->buffer) && bool(op->event), "driver returned null resource");
-    s.driver->upload(*constants->buffer, staging->values); ++s.parameter_uploads;
-    s.driver->correct(*a->buffer, *left.allocation_->buffer, s.offset(left),
+  return s.submit_output(a, op, [&](detail::Buffer &output) {
+    s.upload_constants(*op);
+    s.driver->correct(output, *left.allocation_->buffer, s.offset(left),
                       *right.allocation_->buffer, s.offset(right), *constants->buffer, layout);
-    s.finish(op);
-    return s.output(a, op);
-  } catch (...) { s.fail(std::current_exception()); throw; }
+  });
 }
 Polynomial Session::mod_up(const Polynomial &input, std::span<const Completion> waits) {
   auto &s = open_state();
@@ -600,11 +596,8 @@ HybridContributions Session::hybrid_rotate_extended(const HybridContributions &e
     const size_t elements = bytes(layout) / sizeof(uint64_t);
     b->buffer = s.driver->allocate(elements);
     a->buffer = s.driver->allocate(elements);
-    constants->buffer = s.driver->allocate(layout.active_q);
-    require(bool(b->buffer) && bool(a->buffer) && bool(constants->buffer) && bool(op->event),
-            "driver returned null resource");
-    s.driver->upload(*constants->buffer, staging->values);
-    ++s.parameter_uploads;
+    require(bool(b->buffer) && bool(a->buffer) && bool(op->event), "driver returned null resource");
+    s.upload_constants(*op);
     s.driver->hybrid_rotate(*b->buffer, *a->buffer, *extended.b.allocation_->buffer,
                             *extended.a.allocation_->buffer, *c0.allocation_->buffer, s.offset(c0),
                             *constants->buffer, layout, automorphism);

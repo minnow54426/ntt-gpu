@@ -28,6 +28,17 @@ also inspect the relevant pages in a browser at desktop and mobile widths.
 
 Preserve exact OpenFHE compatibility and existing interactive examples.
 
+## Batch GPU work into one rental
+
+Prepare inputs, run standalone CPU checks and benchmarks, and build on a
+compatible offline host when available. Queue the native correctness,
+sanitizer, timing and profiling work together for one rental. Bring the
+raw evidence back, verify the copy, and tell the user when they can stop
+the rental. Analyze and publish the results offline.
+
+Use a GPU-only rental plan by default. Time a CPU baseline on the rented
+host only when a same-host CPU/GPU comparison is explicitly selected.
+
 ## Next rental: check profiling access first
 
 Before the long rented-GPU batch, complete the profiling-access TODO in

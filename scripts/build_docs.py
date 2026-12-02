@@ -69,9 +69,16 @@ def visual_lesson(kind):
     }[kind]
     intro, explanation, labels = initial
     diagram = '<svg data-visual-svg viewBox="0 0 720 350" role="img" aria-label="' + escape(title, quote=True) + '"><path d="M130 170 H590" stroke="#6b593f" stroke-width="2"/>' + ''.join(f'<rect x="{30 + i * 240}" y="125" width="180" height="90" rx="6" fill="#e3d4b3" stroke="#1f5d3e"/><text x="{120 + i * 240}" y="178" text-anchor="middle" fill="#2b1d10" font-size="16">{escape(label)}</text>' for i, label in enumerate(labels)) + '</svg>'
+    step_buttons = ""
+    if kind != "towers":
+        step_buttons = (
+            '<div class="visual-step-buttons">'
+            '<button type="button" data-previous>Previous step</button>'
+            '<button type="button" data-next>Next step</button></div>'
+        )
     return f'''<section class="site-visual site-article" id="visual-{kind}" data-visual="{kind}" aria-labelledby="visual-{kind}-title">
 <p class="visual-eyebrow">Explore the idea</p><h2 id="visual-{kind}-title">{title}</h2><p>{description} {intro}</p>
-<div class="visual-controls" data-visual-controls hidden>{controls}<div class="visual-step-buttons"><button type="button" data-previous>Previous step</button><button type="button" data-next>Next step</button></div></div>
+<div class="visual-controls" data-visual-controls hidden>{controls}{step_buttons}</div>
 <figure class="visual-figure"><div class="visual-viewport" tabindex="0" role="region" aria-label="Scrollable teaching diagram">{diagram}</div><p class="visual-scroll-hint">Scroll sideways inside the frame to read the whole diagram.</p><figcaption data-visual-caption>The diagram is a teaching model. Read the exact explanation below.</figcaption></figure>
 <div class="visual-view-controls" data-visual-controls hidden><button type="button" data-reset>Reset example</button></div>
 <p class="visual-renderer-status" data-renderer-status role="status">Enable JavaScript to explore the steps. The initial diagram and explanation remain readable without it.</p>

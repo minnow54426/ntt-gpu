@@ -40,13 +40,18 @@ On the local Linux or macOS CPU machine, use the same source revision:
 ```sh
 python3 scripts/gpu_session.py --mode cpu \
   --openfhe-prefix /path/to/local/openfhe \
-  --benchmark --output-dir bench-results-cpu
+  --prepared-vectors /path/to/rental-handoff/prepared \
+  --benchmark --benchmark-dimensions 4096 65536 \
+  --benchmark-towers 3 40 --benchmark-prime-bits 30 60 \
+  --benchmark-warmups 2 --benchmark-samples 10 \
+  --output-dir bench-results-cpu
 ```
 
 CPU mode configures CUDA off and never calls nvcc, a CUDA executable or a GPU
 profiler. Its successful report says `CPU_CHECKS_PASSED` and
-`gpu_execution: NOT_RUN`. This path is verified on Linux; the newer macOS
-collector path has control-flow tests but still needs a native M1 run.
+`gpu_execution: NOT_RUN`. The outputs identify the local CPU and compiler.
+Keep local CPU timings separate from measurements labeled as same-host
+comparisons.
 
 ### Choose the measurement scopes
 

@@ -59,14 +59,17 @@ def input_hashes(directory):
     return result
 
 
-def plan_command(repo, bundle, target, build, output, cuda_root, openfhe_prefix):
-    return [sys.executable, repo / 'scripts/gpu_rental_batch.py', '--mode', 'plan',
+def plan_command(repo, bundle, target, build, output, cuda_root, openfhe_prefix, *, same_host_cpu=False):
+    command = [sys.executable, repo / 'scripts/gpu_rental_batch.py', '--mode', 'plan',
             '--target', target, '--prepared-vectors', bundle / 'prepared',
             '--conversion-references', bundle / 'prepared',
             '--rotation-fixture', bundle / 'rotation-benchmark.bin',
-            '--extended-probes', '--same-host-cpu', '--defer-analysis', '--build-dir', build,
+            '--extended-probes', '--defer-analysis', '--build-dir', build,
             '--output-dir', output, '--cuda-root', cuda_root,
             '--openfhe-prefix', openfhe_prefix]
+    if same_host_cpu:
+        command.append('--same-host-cpu')
+    return command
 
 
 def reviewed_plan(command, repo):
@@ -194,7 +197,8 @@ def create_bundle(repo, prepared, rotation, output, target, verification_dir=Non
         'Do not reuse binaries under a different commit, path, architecture or library fingerprint.\n'
         'Run the small real CUDA/NVTX and SM/L2/DRAM access probes before the long GPU batch.\n'
         'Follow docs/next-gpu-rental.md from the restored checkout. Include --rotation-fixture,\n'
-        '--extended-probes, --same-host-cpu and --defer-analysis in the actual native command.\n'
+        '--extended-probes and --defer-analysis in the actual native command.\n'
+        'Use plan --same-host-cpu only when measuring a CPU baseline on the rental itself.\n'
         'Export and verify the result archive before stopping provider billing.\n')
     if source_revision(repo) != revision:
         raise ValueError('Source revision changed while creating the handoff')
@@ -232,6 +236,8 @@ def main(argv=None):
             parser.add_argument('--openfhe-prefix', type=Path)
             parser.add_argument('--build-dir', type=Path)
             parser.add_argument('--output-dir', type=Path)
+            parser.add_argument('--same-host-cpu', action='store_true',
+                                help='Add CPU timings that must run on the rental for a same-host comparison')
     args = cli.parse_args(argv)
     try:
         if args.action == 'create':
@@ -253,7 +259,8 @@ def main(argv=None):
                 command = plan_command(checkout, args.bundle.resolve(), manifest['target'],
                     args.build_dir or checkout / 'build/rental-next',
                     args.output_dir or checkout / 'bench-results-rental-next', args.cuda_root,
-                    args.openfhe_prefix or checkout / 'build/openfhe-compat/install')
+                    args.openfhe_prefix or checkout / 'build/openfhe-compat/install',
+                    same_host_cpu=args.same_host_cpu)
                 result = reviewed_plan(command, checkout)
         print(json.dumps(result, indent=2))
         return 0
