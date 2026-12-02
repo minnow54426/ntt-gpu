@@ -186,6 +186,14 @@ def export_analysis(records, destination):
             reference = benchmarks[f"benchmark-n65536-k40-b{bits}-gpu-public"]["workload"]
             public_repeats.extend(dict(prime_bits=bits, **row) for row in
                                   read_repeat(records, filename, contexts, reference, "gpu-public"))
+    same_host = None
+    batch_path = records / 'batch.json'
+    requested = batch_path.is_file() and json.loads(batch_path.read_text()).get('same_host_cpu', False)
+    if requested or (records / 'same-host-comparison.json').exists():
+        import same_host_comparison
+        # Validate before creating the output directory; incomplete CPU work
+        # must not silently leave behind a successful comparison export.
+        same_host = same_host_comparison.analyze(records)
     destination.mkdir(parents=True, exist_ok=False)
     write_csv(destination / "paired-operations.csv", rows)
     write_csv(destination / "resident-repeats.csv", repeats)
@@ -193,6 +201,9 @@ def export_analysis(records, destination):
     result = dict(context=normalized_context(contexts[SCHEDULES[0]]),
                   paired_operation_rows=len(rows), repeat_operation_rows=len(repeats),
                   public_repeat_operation_rows=len(public_repeats), operations=summarize(rows))
+    if same_host is not None:
+        same_host_comparison.export(records, destination)
+        result['same_host_cpu'] = dict(status='VALIDATED', operation_rows=len(same_host['rows']))
     (destination / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 

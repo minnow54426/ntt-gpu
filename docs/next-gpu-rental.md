@@ -156,7 +156,7 @@ python3 scripts/gpu_rental_batch.py --mode gpu \
   --prepared-vectors /path/to/rental-handoff/prepared \
   --conversion-references /path/to/rental-handoff/prepared \
   --rotation-fixture /path/to/rental-handoff/rotation-benchmark.bin \
-  --extended-probes --defer-analysis \
+  --extended-probes --same-host-cpu --defer-analysis \
   --build-dir build/rental-next --output-dir bench-results-rental-next \
   --budget-minutes 120
 ```
@@ -174,9 +174,11 @@ after cutoff. **The script does not stop provider billing.**
 | 1 | Verify the card and profiling access | Device/tool identity, trace, counter results or permission errors |
 | 2 | Check both schedules before timing | Native OpenFHE comparisons, resident/Hybrid checks and selected sanitizer scopes |
 | 3 | Run the matched eight-workload matrix | 64 measurement jobs and 56 sanitizer commands across both schedules |
-| 4 | Run controlled comparisons | Resident NTT repeat; 30/60-bit, 40-tower public-call repeats; individual/hoisted rotations |
-| 5 | Capture operation profiles | Separate NTT/conversion captures and the 40-tower conversion timeline/SQLite export |
-| 6 | Export and verify | Raw records, hashes, analysis inputs and archive |
+| 4 | Run controlled NTT comparisons | Resident NTT repeat; 30/60-bit, 40-tower public-call repeats |
+| 5 | Compare CPU and GPU on this host | 48 additional measurement jobs, alternating CPU/public-call/device-event order across two passes |
+| 6 | Compare individual and hoisted rotations | Ordered pairs from the prepared OpenFHE fixture |
+| 7 | Capture operation profiles | Separate NTT/conversion captures and the 40-tower conversion timeline/SQLite export |
+| 8 | Export and verify | Raw records, hashes, analysis inputs and archive |
 
 `resident_cuda_hybrid_exact` checks digits, both key-switch contributions,
 ModDown, ciphertext residues and decoded slots. It covers key switching,
@@ -192,6 +194,56 @@ Each schedule has 32 matrix measurement jobs. Complete the same inputs,
 primes, roots, seed and timing scopes before comparing versions. The default
 matrix runs schedules sequentially; controlled repeats use
 legacy/group/group/legacy order to expose drift.
+
+### Compare CPU and GPU on the same rental host
+
+**Prepared offline on December 2; not measured yet.** Include `--same-host-cpu`
+in the planned GPU command. New handoffs include it automatically; older
+archives retain their frozen source and commands. Create a new handoff from
+the updated clean revision to run this comparison.
+
+The [comparison collector](../scripts/same_host_comparison.py) reuses the
+group-twiddle build after its native exactness and sanitizer gates pass.
+It also runs the CPU benchmark protocol check. The CPU baseline is pinned
+OpenFHE 1.6.1's sequential per-tower NativeVector implementation, compiled
+on the same host. This is not a tuned parallel CPU or full CKKS comparison.
+Its [CPU code](../src/openfhe_bench.cpp) and the
+[shared operand generator](../include/ntt/benchmark_inputs.hpp) define exactly
+what is measured.
+
+The eight cells use N=4,096/65,536, 3/40 prime towers and 30/60-bit primes.
+Every scope receives the same primes, roots and seeded operand arrays.
+Each operation uses five warmups and 50 samples per pass:
+
+1. Pass 1 runs CPU, GPU public calls, then GPU device events.
+2. Pass 2 reverses that order: GPU events, GPU public calls, then CPU.
+
+Keep the two passes separate to see drift. A full-call comparison divides
+the CPU median by the GPU public-call median; above one favors GPU, below
+one favors CPU. Forward NTT, inverse NTT, pointwise product and complete
+polynomial multiplication each get their own row. The complete GPU operation
+uses the fused public multiply call. Both implementations check exact results
+outside measurement, and setup/input resets are excluded. GPU public calls
+include transfers and host-facing work; device-event intervals exclude them.
+The CPU/device-event ratio is retained separately and is not full-call speedup.
+Event and public-call measurements are separate experiments, so subtracting
+their medians does not isolate transfer cost.
+
+Records include CPU/GPU identity, visible CPU affinity and cgroup limits,
+OpenFHE build settings, executable fingerprints, sample quantiles and all
+raw samples. Record virtual/shared host limits when interpreting CPU results;
+the reported CPU count alone does not establish available compute capacity.
+The two passes and p5/p95 sample quantiles are not a confidence interval.
+No single aggregate speedup combines unlike workloads or machines.
+
+After archive export, local analysis revalidates the native gates, hashes,
+matrix, input identity and summaries before producing
+`gpu-cpu-comparison.json`, `.csv` and `.md` in its output directory. Each
+contains 64 operation rows: eight cells, two passes and four operations.
+The Markdown table is ready for review before publication. Failed, missing,
+simulated or mismatched comparison data cannot produce an accepted export.
+These files supplement the historical November 14 chart; they do not
+overwrite it or retroactively supply a December 1 CPU denominator.
 
 ### Capture the resident timeline and export evidence
 
@@ -215,6 +267,7 @@ for individual experiments.
 | `batch.json` | Overall status, source/device identity and stage outcomes |
 | `paired/` | Both schedules' exactness, sanitizer logs and raw matrix records |
 | `controlled-repeat.json` | Ordered resident repeats and binary/log fingerprints |
+| `same-host-comparison.json` | Optional ordered CPU/GPU records; raw logs use the `same-host-` prefix |
 | `ckks-rotation-pairs.log` | Paired rotation records; summaries are in `batch.json` |
 | `clocks.csv` | Device telemetry when available |
 | `SHA256SUMS` | Saved-file fingerprints |

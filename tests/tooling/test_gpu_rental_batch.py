@@ -24,7 +24,7 @@ def options(root, mode='gpu', target='rtx-5090'):
         openfhe_prefix=Path('/mock/openfhe'), output_dir=root / 'records',
         build_dir=root / 'build', budget_minutes=5, jobs=2, command_timeout=120,
         device_index=1, target=target, prepared_vectors=None, conversion_references=None, extended_probes=False,
-        defer_analysis=False, rotation_fixture=None))()
+        defer_analysis=False, rotation_fixture=None, same_host_cpu=False))()
 
 
 def profile_binaries(current):
@@ -35,6 +35,37 @@ def profile_binaries(current):
 
 
 class BatchTests(unittest.TestCase):
+    def test_same_host_plan_is_explicit_and_offline_mode_cannot_run_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = options(root, 'plan')
+            args.same_host_cpu = True
+            plan = batch.make_plan(args)
+            self.assertTrue(plan['same_host_cpu'])
+            self.assertEqual(plan['same_host_settings']['samples'], 50)
+            self.assertEqual(plan['same_host_settings']['warmups'], 5)
+            self.assertEqual(plan['same_host_settings']['measurement_jobs'], 48)
+            self.assertTrue(any('48 measurement jobs' in task for task in plan['tasks']))
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                batch.main(['--mode', 'offline', '--same-host-cpu'])
+
+    def test_same_host_comparison_runs_only_after_successful_native_collector(self):
+        for success in (False, True):
+            with self.subTest(success=success), tempfile.TemporaryDirectory() as temporary:
+                args = options(Path(temporary))
+                args.same_host_cpu = True
+                current = batch.Batch(args)
+                with patch.object(current, 'preflight', return_value='GPU-test'), \
+                        patch.object(current, 'start_clock'), patch.object(current, 'stop_clock'), \
+                        patch.object(gpu_session, 'main', return_value=0 if success else 1), \
+                        patch.object(current, 'repeat'), patch.object(current, 'profiles'), \
+                        patch.object(current, 'analyze'), \
+                        patch.object(batch.same_host_comparison, 'collect') as collect:
+                    self.assertEqual(current.execute(), 0 if success else 1)
+                self.assertEqual(collect.call_count, 1 if success else 0)
+                if success:
+                    self.assertEqual(collect.call_args.args[0].report['gpu_execution'], 'EXACT_TESTS_AND_SANITIZERS_PASS')
+
     def test_rotation_pairs_validate_native_backend_and_full_pair_order(self):
         samples = [
             dict(schema=1, backend='cuda', timing='public_call_wall',

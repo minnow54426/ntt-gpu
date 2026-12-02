@@ -18,6 +18,7 @@ import gpu_session
 from analyze_gpu_batch import PUBLIC_REPEAT_BITS, REPEAT_ORDER as ORDER, export_analysis
 from benchmark_batch import SCOPES, atomic_json, digest, select_conversion_reference, vector_name
 from benchmark_report import validate_jsonl
+import same_host_comparison
 
 ROOT = Path(__file__).resolve().parents[1]
 GPU_TARGETS = {
@@ -86,6 +87,8 @@ def make_plan(args):
              'Resident repeat: legacy, group, group, legacy; 5 warmups and 50 samples']
     if args.extended_probes:
         tasks.append('Ordered public-call repeats for 30/60-bit 40-tower workloads')
+    if args.same_host_cpu:
+        tasks.append('Same-host sequential OpenFHE versus CUDA: eight cells, two reversed passes, 48 measurement jobs')
     if args.rotation_fixture is not None:
         tasks.append('Paired CKKS rotation timing with a local OpenFHE fixture')
     tasks.append('Independent nsys and ncu captures for resident NTT and conversion')
@@ -96,6 +99,11 @@ def make_plan(args):
     tasks.append('Stop telemetry; archive records and verify every archived file')
     return dict(mode=args.mode, status='PLANNED', budget_minutes=args.budget_minutes,
                 extended_probes=args.extended_probes,
+                same_host_cpu=args.same_host_cpu,
+                same_host_settings=dict(schedule=same_host_comparison.SCHEDULE,
+                    warmups=same_host_comparison.WARMUPS, samples=same_host_comparison.SAMPLES,
+                    scope_order=list(same_host_comparison.ORDER), cells=8, measurement_jobs=48)
+                    if args.same_host_cpu else None,
                 rotation_fixture=str(args.rotation_fixture.resolve()) if args.rotation_fixture else None,
                 target=dict(model=model, compute_cap=capability, cuda_architecture=architecture),
                 output_dir=str(output), build_dir=str(build),
@@ -358,6 +366,8 @@ class Batch:
                 if self.args.extended_probes:
                     for bits in PUBLIC_REPEAT_BITS:
                         self.repeat('gpu-public', 40, bits)
+                if self.args.same_host_cpu:
+                    same_host_comparison.collect(self)
                 if fixture is not None:
                     self.benchmark_rotations(fixture.resolve(), fixture_checksum)
                 self.profiles()
@@ -454,6 +464,8 @@ def main(argv=None):
                      help='Add 40-tower public-call repeats and an Nsight Systems SQLite export')
     cli.add_argument('--defer-analysis', action='store_true',
                      help='Archive raw evidence and run analyze_gpu_batch.py on a local machine')
+    cli.add_argument('--same-host-cpu', action='store_true',
+                     help='Add matched sequential OpenFHE/CUDA timings on the rental host after native gates')
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     cli.add_argument('--output-dir', type=Path, default=ROOT / ('bench-results-rental-' + stamp))
     cli.add_argument('--build-dir', type=Path, default=ROOT / 'build' / ('rental-' + stamp))
@@ -473,6 +485,8 @@ def main(argv=None):
         cli.error('--extended-probes requires a GPU batch or its plan')
     if args.defer_analysis and args.mode == 'offline':
         cli.error('--defer-analysis requires a GPU batch or its plan')
+    if args.same_host_cpu and args.mode == 'offline':
+        cli.error('--same-host-cpu requires a GPU batch or its plan')
     try:
         checked_paths(args)
         if args.mode == 'plan':

@@ -23,7 +23,7 @@ class HandoffTests(unittest.TestCase):
         scripts = self.repo / 'scripts'
         scripts.mkdir(parents=True)
         for name in ('prepare_rental_bundle.py', 'gpu_rental_batch.py', 'gpu_session.py',
-                     'benchmark_batch.py', 'benchmark_report.py', 'analyze_gpu_batch.py'):
+                     'benchmark_batch.py', 'benchmark_report.py', 'analyze_gpu_batch.py', 'same_host_comparison.py'):
             shutil.copyfile(ROOT / 'scripts' / name, scripts / name)
         (self.repo / '.gitignore').write_text('__pycache__/\nbuild/\nbench-results-*/\n')
         self.git('init', '-q')
@@ -86,6 +86,8 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(native[native.index('--mode') + 1], 'gpu')
         self.assertIn('--rotation-fixture', native)
         self.assertIn('--extended-probes', native)
+        self.assertIn('--same-host-cpu', native)
+        self.assertTrue(plan['same_host_cpu'])
         self.assertIn('--defer-analysis', native)
         self.assertEqual(plan['gpu_execution'], 'NOT_RUN')
         self.assertEqual(plan['target']['model'], 'RTX 4080 SUPER')

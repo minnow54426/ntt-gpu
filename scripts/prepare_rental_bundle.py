@@ -64,7 +64,7 @@ def plan_command(repo, bundle, target, build, output, cuda_root, openfhe_prefix)
             '--target', target, '--prepared-vectors', bundle / 'prepared',
             '--conversion-references', bundle / 'prepared',
             '--rotation-fixture', bundle / 'rotation-benchmark.bin',
-            '--extended-probes', '--defer-analysis', '--build-dir', build,
+            '--extended-probes', '--same-host-cpu', '--defer-analysis', '--build-dir', build,
             '--output-dir', output, '--cuda-root', cuda_root,
             '--openfhe-prefix', openfhe_prefix]
 
@@ -194,7 +194,7 @@ def create_bundle(repo, prepared, rotation, output, target, verification_dir=Non
         'Do not reuse binaries under a different commit, path, architecture or library fingerprint.\n'
         'Run the small real CUDA/NVTX and SM/L2/DRAM access probes before the long GPU batch.\n'
         'Follow docs/next-gpu-rental.md from the restored checkout. Include --rotation-fixture,\n'
-        '--extended-probes and --defer-analysis in the actual native command.\n'
+        '--extended-probes, --same-host-cpu and --defer-analysis in the actual native command.\n'
         'Export and verify the result archive before stopping provider billing.\n')
     if source_revision(repo) != revision:
         raise ValueError('Source revision changed while creating the handoff')
