@@ -26,12 +26,18 @@ switching and encrypted inference are **not implemented or validated by this run
 
 N=65536, K=40, 60-bit primes. All times below are **medians in milliseconds**.
 
-| Operation | GPU public call | GPU resident experiment | M1 OpenFHE CPU |
-|---|---:|---:|---:|
-| Forward NTT | 8.079 | 0.552 | 21.071 |
-| Inverse NTT | 8.045 | 0.598 | 21.827 |
-| Pointwise multiply | 11.858 | 0.048 | 3.115 |
-| Complete polynomial multiply | 12.431 | 1.723 | 65.687 |
+| Operation | GPU public call | GPU resident experiment | M1 OpenFHE CPU | CPU / GPU public call |
+|---|---:|---:|---:|---:|
+| Forward NTT | 8.079 | 0.552 | 21.071 | 2.61× |
+| Inverse NTT | 8.045 | 0.598 | 21.827 | 2.71× |
+| Pointwise multiply | 11.858 | 0.048 | 3.115 | 0.26× |
+| Complete polynomial multiply | 12.431 | 1.723 | 65.687 | 5.28× |
+
+The last column divides CPU median time by GPU public-call median time.
+For multiplication, 65.687 / 12.431 ≈ **5.28×**. Above one favors the GPU;
+below one favors the CPU. The pointwise GPU call is about **3.81× slower**
+than the CPU baseline despite its fast resident arithmetic. These ratios
+use the displayed rounded medians and describe this one workload.
 
 A public call starts with CPU arrays, checks them, transfers them to the
 GPU, and returns a result to the CPU. The resident experiment times work
@@ -41,6 +47,17 @@ two times does not isolate the cost of the PCIe connection.
 
 M1-versus-GPU numbers compare different platforms, not same-host acceleration
 or the best possible parallel CPU implementation.
+
+Dividing the CPU multiplication time by the resident GPU interval instead
+gives 65.687 / 1.723 ≈ **38.12×**. That smaller GPU timer excludes transfers
+and output validation, so it is not a full-call speedup. The public interface
+must repay its transfer and host-facing costs; a lightweight pointwise
+operation may not do enough work to repay them. A fused multiplication does
+more useful work between its input uploads and final download.
+
+The [comparison data](gpu-cpu-comparison.json) also generates the chart on the
+[current results page](paired-ntt-native-analysis.md#gpu-versus-cpu). Its newer
+December 1 measurements compare GPU strategies and remain a separate dataset.
 
 ## Three findings
 

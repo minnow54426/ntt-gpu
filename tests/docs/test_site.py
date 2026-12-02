@@ -100,7 +100,28 @@ Write `\(a_i\)` as source.
 
 
 class RoutingTests(unittest.TestCase):
-    def test_visual_guides_cover_articles_and_keep_3d_optional(self):
+    def test_cpu_gpu_snapshot_matches_the_published_measurement_table(self):
+        data = site.json.loads((ROOT / 'docs/gpu-cpu-comparison.json').read_text())
+        report = (ROOT / 'docs/batch40-native-analysis.md').read_text()
+        for row in data['rows']:
+            cells = next(line.split('|')[1:-1] for line in report.splitlines()
+                         if line.startswith('| ' + row['operation'] + ' |'))
+            self.assertEqual([float(cells[index].strip()) for index in (1, 2, 3)],
+                             [row['gpu_public_ms'], row['gpu_resident_ms'], row['cpu_ms']])
+
+    def test_cpu_gpu_chart_uses_public_call_ratio_and_shows_the_cpu_win(self):
+        chart = site.gpu_cpu_comparison()
+        for ratio in ['2.61×', '2.71×', '0.26×', '5.28×']:
+            self.assertIn(ratio, chart)
+        self.assertIn('speedup-bar slower', chart)
+        self.assertNotIn('38.12×', chart)  # Smaller resident interval is not the chart's denominator.
+        self.assertIn('2026-11-14', chart)
+        self.assertIn('different machines and implementations', chart)
+        body, _, _ = site.render_markdown('## GPU versus CPU\n\n<!-- GPU_CPU_COMPARISON -->')
+        self.assertIn('id="gpu-versus-cpu"', body)
+        self.assertIn('GPU versus CPU measured latencies', body)
+
+    def test_visual_guides_keep_exact_diagrams_without_3d(self):
         pages = site.read_catalog()['pages']
         for page in pages:
             self.assertIn(page['visual_guide'], site.VISUAL_GUIDES)
@@ -118,6 +139,9 @@ class RoutingTests(unittest.TestCase):
                 self.assertIn('Need a picture first?', body)
                 self.assertNotIn('visual-lessons.mjs', html)
             self.assertNotIn('three.module.min.js', html)
+            self.assertNotIn('data-3d', body)
+            self.assertNotIn('data-visual-webgl', body)
+            self.assertNotIn('data-camera', body)
             self.assertIn('Original explanation', body)
 
     def test_visual_home_destinations_exist_and_unknown_model_is_rejected(self):
@@ -265,6 +289,10 @@ class WebsiteExportTests(unittest.TestCase):
             expected = {"index.html", *routes}
             self.assertEqual({file.relative_to(destination).as_posix() for file in destination.rglob("*.html")},
                              expected)
+            self.assertFalse((destination / "vendor/three").exists())
+            renderer = (destination / "assets/visual-lessons.mjs").read_text()
+            self.assertNotIn('WebGLRenderer', renderer)
+            self.assertNotIn('import(', renderer)
             search = site.json.loads((destination / "search-index.json").read_text())
             self.assertEqual({page["url"] for page in search}, expected)
             home = (destination / "index.html").read_text()

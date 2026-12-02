@@ -2,7 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const models = import('../../docs/site-assets/visual-models.mjs');
 
-test('3D butterfly teaching values equal independent direct negacyclic evaluation', async () => {
+test('Butterfly teaching values equal independent direct negacyclic evaluation', async () => {
   const {butterflyTrace} = await models;
   const pow=(b,e,q)=>Number(BigInt(b)**BigInt(e)%BigInt(q));
   const patterns=[Array(8).fill(0),Array(8).fill(16),[1,-2,20,100,0,16,17,-18],

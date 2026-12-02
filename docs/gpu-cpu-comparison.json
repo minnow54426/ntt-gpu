@@ -1,0 +1,18 @@
+{
+  "date": "2026-11-14",
+  "source": "batch40-native-analysis.md#largest-workload",
+  "precision": "Transcribed published medians, rounded to 0.001 ms; derived ratios are approximate.",
+  "gpu": "Reported RTX 4080 SUPER, compute 8.9",
+  "cpu": "Apple M1 Pro, OpenFHE 1.6.1",
+  "n": 65536,
+  "towers": 40,
+  "prime_bits": 60,
+  "cpu_scope": "Sequential per-tower NativeVector/CRT-FTT; OpenMP and native optimization OFF.",
+  "gpu_scope": "Public-call wall time with CPU input and output arrays; transfers and host-facing work included.",
+  "rows": [
+    {"operation": "Forward NTT", "cpu_ms": 21.071, "gpu_public_ms": 8.079, "gpu_resident_ms": 0.552},
+    {"operation": "Inverse NTT", "cpu_ms": 21.827, "gpu_public_ms": 8.045, "gpu_resident_ms": 0.598},
+    {"operation": "Pointwise multiply", "cpu_ms": 3.115, "gpu_public_ms": 11.858, "gpu_resident_ms": 0.048},
+    {"operation": "Complete polynomial multiply", "cpu_ms": 65.687, "gpu_public_ms": 12.431, "gpu_resident_ms": 1.723}
+  ]
+}

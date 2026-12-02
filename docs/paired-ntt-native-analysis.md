@@ -6,12 +6,12 @@ On a standard RTX 4080, both CUDA schedules passed the native correctness
 suite, including the 21-case Hybrid matrix, and all 56 sanitizer commands.
 The run used frozen source `cd3b2f2`, pinned OpenFHE, and CUDA 12.8.93.
 
-| Workload | Measured speedup |
-|---|---:|
-| Group-twiddle forward NTT, CUDA events | 1.50× |
-| Group-twiddle forward NTT, full public call | 1.17× |
-| Hoisted batch of four CKKS rotations, five active Q primes | 1.77× |
-| Hoisted batch of four CKKS rotations, three active Q primes | 1.74× |
+| Workload | Baseline | Measured speedup |
+|---|---|---:|
+| Group-twiddle forward NTT, CUDA events | Legacy GPU schedule | 1.50× |
+| Group-twiddle forward NTT, full public call | Legacy GPU schedule | 1.17× |
+| Hoisted batch of four CKKS rotations, five active Q primes | Four individual GPU calls | 1.77× |
+| Hoisted batch of four CKKS rotations, three active Q primes | Four individual GPU calls | 1.74× |
 
 The NTT figures are medians across eight matched workloads. Rotation
 figures are median paired wall-time ratios for four individual calls
@@ -24,6 +24,39 @@ case. Nsight Compute was blocked from accessing hardware counters. The
 [daily record](journal/2026-12-01.md#run-the-frozen-validation-batch-on-an-rtx-4080)
 documents the archive and verification. The sections below describe earlier
 RTX 4080 SUPER runs.
+
+## GPU versus CPU
+
+<!-- GPU_CPU_COMPARISON -->
+
+The largest complete multiplication is approximately **5.28× faster** through
+the GPU public call than the recorded M1 CPU baseline. Forward and inverse
+NTT are **2.61×** and **2.71×** faster. Pointwise multiplication has a ratio
+of **0.26×**: its public GPU call is **3.81× slower** than the CPU baseline.
+Lightweight arithmetic does not automatically repay transfers and host-facing
+work. The recorded N=4,096/K=1 cases also favor the CPU for 30- and 60-bit
+products. These findings are workload-specific, not a universal GPU advantage.
+
+The multiplication's device-resident interval is 1.723 ms, versus 12.431 ms
+for the public call. Comparing CPU time only with that smaller GPU interval
+produces **38.12×**, which excludes input upload, result download and output
+validation. It must not be presented as full-call acceleration. The difference
+between the two GPU intervals includes several costs and cannot identify PCIe
+as the sole bottleneck.
+
+The CPU baseline is a sequential per-tower OpenFHE implementation with OpenMP
+and native optimization off. A tuned parallel CPU baseline could change the
+ratios. Only one ordered run per workload was collected; public product p95
+was 20.732 ms versus its 12.431 ms median. Repeat measurements before treating
+these values as a stable hardware ranking.
+
+The figures in this section belong to **November 14**, not the December 1
+RTX 4080 run. The latter's 1.50× NTT and 1.77×/1.74× rotation ratios compare
+GPU strategies. A new GPU/CPU comparison needs matched parameters, inputs,
+operations and timing boundaries; do not divide those new GPU timings by an
+older or differently configured CPU measurement.
+
+## November 19 RTX 4080 SUPER comparison
 
 The November 19 Ada sample favors group twiddles for device-event NTT
 timings. The median per-workload legacy/group ratios were 1.52 for forward,

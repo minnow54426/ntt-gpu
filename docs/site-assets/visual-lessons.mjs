@@ -26,7 +26,7 @@ function presentation(kind, state) {
       }
     }
     const formula = step ? `Pair ${pair.u} and ${pair.v}: a=${pair.a}, b=${pair.b}. The shared factor is ζ=3^${pair.exponent} mod 17=${pair.zeta}. First t=b×ζ mod 17=${pair.t}. Then (${pair.a}+${pair.t}) mod 17=${pair.x}, and (${pair.a}−${pair.t}) mod 17=${pair.y}. Both results are in 0…16.` : 'These are eight coefficient residues modulo 17, in ordinary array order. No stage has run yet. Advance one step: each of the four independent pairs shares one multiplication between its two outputs.';
-    return {svg, caption: 'Columns are stages; height is array position. Orange marks the selected pair. Pale nodes have not run yet. The 3D angle changes only the viewpoint.',
+    return {svg, caption: 'Columns are stages; height is array position. Orange marks the selected pair. Pale nodes have not run yet.',
       explanation: formula + (step === 3 ? ' All three stages are complete. Output slots are evaluations in bit-reversed order, not new coefficients.' : ''),
       values: table(['Slot', step === 0 ? 'Coefficient' : 'After stage '+step, ...(step === 3 ? ['Evaluation point'] : [])], trace.states[step].map((v,i) => [i,v,...(step === 3 ? ['3^'+(2*reverseBits(i,3)+1)+' mod 17 = '+power(3,2*reverseBits(i,3)+1,17)] : [])])),
       prompt: step === 0 ? 'Try Stage 1. Which two input positions does Pair 1 combine?' : 'Try another pair. Each array position belongs to exactly one pair in this stage.', pair};
@@ -40,7 +40,7 @@ function presentation(kind, state) {
     if (p.active) { svg += line(...xy(p.u),...xy(p.v),orange,3); for(const i of [p.u,p.v]) svg += circle(...xy(i),6,orange); }
     svg += text(310,22,'256 columns',18)+text(82,175,'256 rows',18)+text(575,120,p.column?'Column pass':'Row pass',21,green)+text(575,160,'Block '+p.block,19)+text(575,195,'Thread '+p.thread,19)+text(575,235,p.active?'2 paired positions':'No pair',19,orange)+text(310,340,'Flattened index = row × 256 + column',17);
     const explanation = `Forward stage ${p.stage+1} has global distance ${p.distance.toLocaleString('en-US')}. Block ${p.block} owns ${p.column ? 'column' : 'row'} ${p.block}, containing 256 positions. Thread ${p.thread} loads and stores position ${p.load}. ` + (p.active ? `Its butterfly reads positions ${p.u} and ${p.v}, separated by ${p.distance}. Each pair uses two shared-memory entries after the block has loaded its group.` : 'It has no butterfly: only threads 0–127 compute pairs. It still participates in loading, storing and every block barrier.');
-    return {svg, caption:'Green marks the block-owned row or column; orange marks one pair. The labelled diagram groups 16 rows or columns; 3D draws all 65,536 positions. Spacing is not a bandwidth measurement.', explanation,
+    return {svg, caption:'Green marks the block-owned row or column; orange marks one pair. The outline covers all 65,536 positions, with grid lines every 16 rows or columns. Spacing is not a bandwidth measurement.', explanation,
       values:table(['Item','Exact value'],[['Pass',p.column?'1 · columns':'2 · rows'],['Global distance',p.distance],['Load/store index',p.load],['Upper pair index',p.u ?? 'No butterfly'],['Lower pair index',p.v ?? 'No butterfly'],['Barrier participation','All 256 threads']]),
       prompt:'Compare Stage 8 and Stage 9, then set thread to 128. Explain why it still reaches the barrier.', memory:p};
   }
@@ -69,74 +69,10 @@ function presentation(kind, state) {
     prompt:'Finish the steps, switch the call pattern, and explain where the extra six polynomial copies come from.', transfers:m};
 }
 
-// Three.js is imported only when requested. The exact SVG model is the default.
-let threePromise;
-async function create3D(container, onLost) {
-  const T = await (threePromise ??= import('../vendor/three/three.module.min.js'));
-  const renderer = new T.WebGLRenderer({antialias:true,alpha:false});
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1,1.5));renderer.setClearColor(paper);
-  renderer.domElement.setAttribute('aria-hidden','true');container.append(renderer.domElement);
-  const scene = new T.Scene(), camera = new T.PerspectiveCamera(38,1,0.1,100);
-  let group = new T.Group();scene.add(group);let currentKind='';
-  function disposeGroup() {
-    group.traverse(o=>{o.geometry?.dispose();if(o.material){o.material.map?.dispose();o.material.dispose();}});
-    scene.remove(group);group=new T.Group();scene.add(group);
-  }
-  function label(value,x,y,z,size=.35,color=ink) {
-    const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');ctx.font='500 56px sans-serif';
-    canvas.width=Math.ceil(ctx.measureText(String(value)).width)+24;canvas.height=80;
-    ctx.font='500 56px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=color;ctx.fillText(String(value),canvas.width/2,40);
-    const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;
-    const sprite=new T.Sprite(new T.SpriteMaterial({map:texture,depthTest:false}));sprite.position.set(x,y,z);
-    sprite.userData.label={aspect:canvas.width/80,pixels:Math.max(21,size*65)};group.add(sprite);
-  }
-  function point(x,y,z,color=green,r=.1) {const o=new T.Mesh(new T.SphereGeometry(r,10,8),new T.MeshBasicMaterial({color}));o.position.set(x,y,z);group.add(o);}
-  function edge(a,b,color=green) {const g=new T.BufferGeometry().setFromPoints([new T.Vector3(...a),new T.Vector3(...b)]);group.add(new T.Line(g,new T.LineBasicMaterial({color})));}
-  function box(x,y,z,w,h,d,color=green) {const mesh=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshBasicMaterial({color}));mesh.position.set(x,y,z);group.add(mesh);}
-  function draw(kind,state,model) {
-    disposeGroup();currentKind=kind;
-    if(kind==='butterfly') {
-      const y=i=>2.5-i*.72;
-      for(let s=0;s<3;s++)for(const p of trace.stages[s])for(const [a,b] of [[p.u,p.u],[p.u,p.v],[p.v,p.u],[p.v,p.v]]) edge([-4.5+s*3,y(a),0],[-1.5+s*3,y(b),0],state.step===s+1&&p===model.pair?orange:'#ad9d80');
-      for(let s=0;s<4;s++) {label(s?'Stage '+s:'Input',-4.5+s*3,3.3,0);for(let i=0;i<8;i++){const active=state.step&&(s===state.step||s===state.step-1)&&(i===model.pair.u||i===model.pair.v);point(-4.5+s*3,y(i),0,active?orange:s<=state.step?green:'#c8b898',.24);if(s<=state.step)label(trace.states[s][i],-4.5+s*3,y(i),0,.25,'#faf4e6');}}
-    } else if(kind==='memory') {
-      const p=model.memory,positions=new Float32Array(65536*3),colors=new Float32Array(65536*3),normal=new T.Color('#b4a382'),owned=new T.Color(green);
-      for(let i=0;i<65536;i++){const row=Math.floor(i/256),col=i%256;positions.set([(col/255-.5)*8,0,(row/255-.5)*8],i*3);colors.set((p.column?col===p.block:row===p.block)?[owned.r,owned.g,owned.b]:[normal.r,normal.g,normal.b],i*3);}
-      const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.BufferAttribute(positions,3));geometry.setAttribute('color',new T.BufferAttribute(colors,3));group.add(new T.Points(geometry,new T.PointsMaterial({size:.025,vertexColors:true})));
-      const pos=i=>[(i%256/255-.5)*8,.08,(Math.floor(i/256)/255-.5)*8];
-      const first=p.column?p.block:p.block*256,last=p.column?65280+p.block:p.block*256+255;edge(pos(first),pos(last),green);
-      if(p.active){for(const i of [p.u,p.v])point(...pos(i),orange,.12);edge(pos(p.u),pos(p.v),orange);}
-      label('256 columns',0,-.7,-5.3,.4);label('256 rows',-5.3,-.3,0,.4);
-    } else if(kind==='towers') {
-      const m=model.towers;
-      for(let k=0;k<m.count;k++){const x=(k-(m.count-1)/2)*3;label('q'+k+' = '+primes[k],x,2.7,0,.42);for(let i=0;i<4;i++){box(x,1.6-i*1.1,0,2,.7,.55,i===state.slot?orange:green);label('slot '+i+': '+m.towers[k][i],x,1.6-i*1.1,.4,.3,'#faf4e6');}}
-    } else {
-      box(-3.8,0,0,2,2,.6,'#d6c5a2');box(0,0,0,3,3,1,green);box(3.8,0,0,2,2,.6,'#d6c5a2');
-      edge([-2.8,0,.3],[-1.5,0,.3],orange);edge([1.5,0,.3],[2.8,0,.3],orange);
-      label('CPU inputs',-3.8,1.6,0,.35);label('GPU',0,2.2,0,.45);label('CPU result',3.8,1.6,0,.35);
-      label('A + B',-3.8,0,.5,.4);label('C',3.8,0,.5,.4);label(['Waiting','A + B','NTT A, NTT B','Pointwise','Inverse NTT','Result ready'][state.step],0,0,.8,.4,'#faf4e6');
-      label('Copied: '+mib(model.transfers.copiedBytes),0,-2.2,0,.42);
-    }
-  }
-  function render(angle) {
-    const rect=container.getBoundingClientRect();if(!rect.width||!rect.height)return;
-    renderer.setSize(rect.width,rect.height,false);camera.aspect=rect.width/rect.height;
-    // Fit the entire model at phone widths as well as desktop widths.
-    const distance=Math.max(currentKind==='memory'?16:12,16/camera.aspect),radians=angle*Math.PI/180;
-    if(currentKind==='memory')camera.position.set(Math.sin(radians)*distance*.5,distance*.85,Math.cos(radians)*distance*.65);
-    else camera.position.set(Math.sin(radians)*distance*.35,1,Math.cos(radians*.35)*distance);
-    camera.lookAt(0,0,0);camera.updateProjectionMatrix();
-    group.traverse(o=>{if(o.userData.label){const {pixels,aspect}=o.userData.label;const height=2*camera.position.distanceTo(o.position)*Math.tan(19*Math.PI/180)*pixels/rect.height;o.scale.set(height*aspect,height,1);}});
-    renderer.render(scene,camera);
-  }
-  renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();onLost();});
-  return {draw,render,dispose(){disposeGroup();renderer.dispose();renderer.domElement.remove();}};
-}
-
 for(const root of document.querySelectorAll('[data-visual]')) {
   const kind=root.dataset.visual,fields=[...root.querySelectorAll('[data-field]')],initial=Object.fromEntries(fields.map(f=>[f.dataset.field,f.value]));
-  const svg=root.querySelector('[data-visual-svg]'),viewport=root.querySelector('[data-visual-webgl]'),button=root.querySelector('[data-3d]'),status=root.querySelector('[data-renderer-status]'),camera=root.querySelector('[data-camera]');
-  let state,model,view=null,show3D=false;
+  const svg=root.querySelector('[data-visual-svg]'),status=root.querySelector('[data-renderer-status]');
+  let state,model;
   const numeric=new Set(['step','pair','block','thread','count','slot']);
   function read() {
     state=Object.fromEntries(fields.map(f=>{
@@ -154,28 +90,11 @@ for(const root of document.querySelectorAll('[data-visual]')) {
     const step=fields.find(f=>f.dataset.field==='step');
     for(const [selector,disabled] of [['[data-previous]',!step||step.selectedIndex===0],['[data-next]',!step||step.selectedIndex===step.options.length-1]])root.querySelector(selector).disabled=disabled;
     if(!step)root.querySelector('.visual-step-buttons').hidden=true;
-    if(view&&show3D){view.draw(kind,state,model);view.render(Number(camera.value));}
-  }
-  function fallback(message) {
-    show3D=false;svg.removeAttribute('hidden');viewport.hidden=true;button.setAttribute('aria-pressed','false');button.textContent='Open 3D view';root.querySelector('[data-camera-control]').hidden=true;status.textContent=message;
   }
   root.querySelectorAll('[data-visual-controls]').forEach(e=>e.hidden=false);
-  status.textContent='Labelled diagram active. Optional 3D loads only when you open it. Every control works in diagram view.';
+  status.textContent='Change a control to update the labelled diagram and exact values.';
   fields.forEach(f=>f.addEventListener(f.tagName==='SELECT'?'change':'input',draw));
   for(const [selector,delta]of [['[data-previous]',-1],['[data-next]',1]])root.querySelector(selector).addEventListener('click',()=>{const field=fields.find(f=>f.dataset.field==='step');field.selectedIndex=Math.max(0,Math.min(field.options.length-1,field.selectedIndex+delta));draw();});
-  root.querySelector('[data-reset]').addEventListener('click',()=>{fields.forEach(f=>f.value=initial[f.dataset.field]);camera.value='25';draw();});
-  camera.addEventListener('input',()=>{if(view&&show3D)view.render(Number(camera.value));});
-  button.addEventListener('click',async()=>{
-    if(show3D){fallback('Labelled diagram active. All values and controls are unchanged.');return;}
-    button.disabled=true;status.textContent='Loading the local Three.js renderer…';viewport.hidden=false;
-    try {
-      if(!view)view=await create3D(viewport,()=>{const lost=view;view=null;lost?.dispose();fallback('3D context was lost. The labelled diagram and exact controls remain available.');});
-      show3D=true;svg.setAttribute('hidden','');button.setAttribute('aria-pressed','true');button.textContent='Use labelled diagram';root.querySelector('[data-camera-control]').hidden=false;
-      view.draw(kind,state,model);view.render(Number(camera.value));status.textContent='Three.js 3D view active. Use Rotate view to change the angle. There is no automatic motion.';
-    } catch(error) {view?.dispose();view=null;threePromise=null;viewport.replaceChildren();fallback('3D is unavailable in this browser. The labelled diagram, exact values and all controls still work.');}
-    finally {button.disabled=false;}
-  });
-  const observer=new ResizeObserver(()=>{if(view&&show3D)view.render(Number(camera.value));});observer.observe(viewport);
-  window.addEventListener('pagehide',event=>{if(!event.persisted){observer.disconnect();view?.dispose();view=null;}});
+  root.querySelector('[data-reset]').addEventListener('click',()=>{fields.forEach(f=>f.value=initial[f.dataset.field]);draw();});
   draw();
 }

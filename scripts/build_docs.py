@@ -7,6 +7,7 @@ from datetime import date
 from html import escape, unescape
 from html.parser import HTMLParser
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -71,9 +72,9 @@ def visual_lesson(kind):
     return f'''<section class="site-visual site-article" id="visual-{kind}" data-visual="{kind}" aria-labelledby="visual-{kind}-title">
 <p class="visual-eyebrow">Explore the idea</p><h2 id="visual-{kind}-title">{title}</h2><p>{description} {intro}</p>
 <div class="visual-controls" data-visual-controls hidden>{controls}<div class="visual-step-buttons"><button type="button" data-previous>Previous step</button><button type="button" data-next>Next step</button></div></div>
-<figure class="visual-figure"><div class="visual-viewport" tabindex="0" role="region" aria-label="Scrollable teaching diagram">{diagram}<div data-visual-webgl hidden></div></div><p class="visual-scroll-hint">Scroll sideways inside the frame to read the whole diagram.</p><figcaption data-visual-caption>The diagram is a teaching model. Read the exact explanation below.</figcaption></figure>
-<div class="visual-view-controls" data-visual-controls hidden><button type="button" data-3d aria-pressed="false">Open 3D view</button><label data-camera-control hidden>Rotate view<input type="range" min="-60" max="60" value="25" data-camera></label><button type="button" data-reset>Reset example</button></div>
-<p class="visual-renderer-status" data-renderer-status role="status">The diagram and explanation remain available without 3D support. Enable JavaScript to explore the steps.</p>
+<figure class="visual-figure"><div class="visual-viewport" tabindex="0" role="region" aria-label="Scrollable teaching diagram">{diagram}</div><p class="visual-scroll-hint">Scroll sideways inside the frame to read the whole diagram.</p><figcaption data-visual-caption>The diagram is a teaching model. Read the exact explanation below.</figcaption></figure>
+<div class="visual-view-controls" data-visual-controls hidden><button type="button" data-reset>Reset example</button></div>
+<p class="visual-renderer-status" data-renderer-status role="status">Enable JavaScript to explore the steps. The initial diagram and explanation remain readable without it.</p>
 <div class="visual-explanation" data-visual-explanation aria-live="polite" aria-atomic="true"><p>{explanation}</p></div>
 <details class="visual-details"><summary>Read the values as text</summary><div data-visual-values><p>{explanation}</p></div></details>
 <p class="visual-prompt" data-visual-prompt>Try changing one control, then explain what changed before moving on.</p>
@@ -104,7 +105,53 @@ class MathExtension(Extension):
         md.preprocessors.register(MathPreserver(md), "preserve_math", 24)
 
 
+def gpu_cpu_comparison():
+    data = json.loads((ROOT / "docs/gpu-cpu-comparison.json").read_text())
+    rows = data["rows"]
+    if not rows or len({row["operation"] for row in rows}) != len(rows):
+        raise ValueError("GPU/CPU comparison needs unique operations")
+    for row in rows:
+        for field in ("cpu_ms", "gpu_public_ms", "gpu_resident_ms"):
+            if not math.isfinite(row[field]) or row[field] <= 0:
+                raise ValueError("GPU/CPU comparison timings must be positive and finite")
+    ratios = [row["cpu_ms"] / row["gpu_public_ms"] for row in rows]
+    scale = math.ceil(max(1, *ratios))
+    bars, table_rows = [], []
+    for row, ratio in zip(rows, ratios):
+        label = escape(row["operation"])
+        direction = "faster" if ratio >= 1 else "slower"
+        bars.append(f'<li><span>{label}</span><span class="speedup-track" aria-hidden="true">'
+                    f'<span class="speedup-bar {direction}" style="width:{100 * ratio / scale:.3f}%"></span>'
+                    f'</span><strong>{ratio:.2f}×</strong></li>')
+        table_rows.append(f'<tr><th scope="row">{label}</th><td>{row["cpu_ms"]:.3f}</td>'
+                          f'<td>{row["gpu_public_ms"]:.3f}</td><td>{ratio:.2f}×</td></tr>')
+    measured_date = date.fromisoformat(data["date"])
+    return f'''<div class="speedup-comparison">
+<p><strong><time datetime="{data['date']}">{measured_date.strftime('%B %d, %Y')}</time> · {escape(data['gpu'])} versus {escape(data['cpu'])}.</strong>
+One workload: {data['n']:,} coefficients, {data['towers']} prime towers, {data['prime_bits']}-bit primes.
+Times are medians in milliseconds.</p>
+<figure class="speedup-chart" aria-labelledby="gpu-cpu-chart-caption" style="--equal-position:{100 / scale:.3f}%">
+<ul class="speedup-bars">{''.join(bars)}</ul>
+<figcaption id="gpu-cpu-chart-caption">Speedup = CPU time ÷ GPU public-call time.
+Above 1× favors the GPU; below 1× favors the CPU. Bars use a linear 0–{scale}× scale;
+the vertical mark is 1×, where the times are equal.</figcaption></figure>
+<div class="site-table-scroll" role="region" aria-label="GPU versus CPU measured latencies" tabindex="0">
+<table><thead><tr><th scope="col">Operation</th><th scope="col">M1 CPU ms</th>
+<th scope="col">GPU public-call ms</th><th scope="col">CPU / GPU</th></tr></thead>
+<tbody>{''.join(table_rows)}</tbody></table></div>
+<p class="comparison-scroll-hint">Scroll the table sideways to read every column.</p>
+<p>{escape(data['cpu_scope'])} {escape(data['gpu_scope'])}
+These are different machines and implementations, not a same-host GPU upgrade or
+a comparison with the fastest possible parallel CPU code.</p>
+<p>Source: <a href="{escape(data['source'], quote=True)}">November 14 full-matrix report</a> ·
+<a href="gpu-cpu-comparison.json">Comparison data</a> ·
+<a href="../src/openfhe_bench.cpp">CPU benchmark code</a>.
+Ratios are approximate because the published medians are rounded.</p></div>'''
+
+
 def render_markdown(text):
+    if "<!-- GPU_CPU_COMPARISON -->" in text:
+        text = text.replace("<!-- GPU_CPU_COMPARISON -->", gpu_cpu_comparison())
     converter = markdown.Markdown(
         extensions=["meta", "tables", "fenced_code", "toc", "sane_lists", "md_in_html", MathExtension()],
         extension_configs={"toc": {"permalink": "¶", "toc_depth": "2-3"}},
@@ -348,7 +395,7 @@ def shell(page, content, pages, revision, repository, toc="", legacy_head="", pu
 <script defer src="{relative_url(current, 'math-rendering.js')}"></script>"""
     title = escape(page["title"])
     description = escape(page["summary"], quote=True)
-    visual_head = f'<script type="module" src="{prefix}/visual-lessons.mjs"></script>' if page.get("visual_demo") else ""
+    visual_head = f'<script type="module" src="{prefix}/visual-lessons.mjs?v={revision}"></script>' if page.get("visual_demo") else ""
     article_toc = (
         '<aside class="site-on-this-page" id="site-section-nav" aria-label="On this page">'
         '<div class="site-contents-heading"><p>On this page</p>'
@@ -368,7 +415,7 @@ def shell(page, content, pages, revision, repository, toc="", legacy_head="", pu
 {math_head}
 <link rel="stylesheet" href="{prefix}/site.css">
 <link rel="stylesheet" href="{prefix}/sunlit-paper.css">
-<link rel="stylesheet" href="{prefix}/visual-lessons.css">
+<link rel="stylesheet" href="{prefix}/visual-lessons.css?v={revision}">
 {visual_head}
 <script defer src="{relative_url(current, 'search-index.js')}"></script>
 <script defer src="{prefix}/site.js"></script>
@@ -492,7 +539,7 @@ def home_content(pages, entries):
 <li><a href="batch40-native-analysis.html">Read the measured results</a> or <a href="project.html">build the project</a>.</li>
 </ol>
 <h2 id="visual-guides">Learn by moving one thing at a time</h2>
-<p>Start with a labelled diagram, choose a step and read its exact values. Each explorer also has an optional Three.js 3D view. You can use every control without 3D, and nothing runs a CUDA workload.</p>
+<p>Start with a labelled diagram, choose a step and read its exact values. Use the two-dimensional diagram and text values to trace each change. These teaching examples do not run CUDA workloads.</p>
 <div class="site-visual-guides">{''.join(f'<a href="{route}#visual-{kind}"><strong>{title}</strong><span>{description}</span></a>' for kind, (title, route, description) in VISUAL_GUIDES.items())}</div>
 <h2 id="next-step">What comes next?</h2>
 <p>The RTX 4080 and 4080 SUPER provide native results for separate runs. The RTX 5090 remains a hardware validation target. Offline work continues on builds, CPU checks and profiling preparation.</p>
@@ -640,9 +687,7 @@ def build(*, beginner=False):
     with tempfile.TemporaryDirectory(prefix="docs-site-", dir=destination_root.parent) as staging:
         output = Path(staging)
         shutil.copytree(ROOT / "docs/site-assets", output / "assets")
-        if beginner:
-            shutil.copytree(ROOT / "docs/vendor/three", output / "vendor/three")
-        else:
+        if not beginner:
             shutil.copytree(ROOT / "docs/vendor", output / "vendor")
             shutil.copy2(ROOT / "docs/math-rendering.js", output / "math-rendering.js")
             shutil.copy2(ROOT / "docs/lesson-examples.js", output / "lesson-examples.js")
