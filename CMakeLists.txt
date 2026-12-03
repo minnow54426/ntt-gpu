@@ -256,21 +256,12 @@ if(NTT_REQUIRE_CUDA AND NOT CMAKE_CUDA_COMPILER)
   message(FATAL_ERROR "CUDA required, but no CUDA compiler was found")
 endif()
 if(CMAKE_CUDA_COMPILER)
-  # Default arch set: 89 (RTX 4090) plus 120 (RTX 5090, needs CUDA 12.8);
-  # a plain value also embeds compute_89 PTX, which a 5090 driver JITs —
-  # so either default runs on both rentable cards. Override with
-  # -DCMAKE_CUDA_ARCHITECTURES=native (CMake >= 3.24) on a single known box.
-  set(NTT_SELECT_DEFAULT_CUDA_ARCH OFF)
+  # Target RTX 4080 SUPER (Ada). An explicit architecture also permits
+  # compiler-only configuration on a host without a GPU.
   if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
-    # Compiler version is known only after enable_language. Seed a supported
-    # explicit architecture so compiler-only configuration needs no GPU.
-    set(CMAKE_CUDA_ARCHITECTURES 89)
-    set(NTT_SELECT_DEFAULT_CUDA_ARCH ON)
+    set(CMAKE_CUDA_ARCHITECTURES 89 CACHE STRING "CUDA architectures")
   endif()
   enable_language(CUDA)
-  if(NTT_SELECT_DEFAULT_CUDA_ARCH AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.8)
-    set(CMAKE_CUDA_ARCHITECTURES "89;120" CACHE STRING "Default RTX targets" FORCE)
-  endif()
   set(CMAKE_CUDA_STANDARD 20)
   set(CMAKE_CUDA_STANDARD_REQUIRED ON)
   add_library(ntt_basis_cuda_probe STATIC tests/basis_cuda.cu)

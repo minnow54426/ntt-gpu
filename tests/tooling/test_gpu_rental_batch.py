@@ -24,7 +24,7 @@ def options(root, mode='gpu', target='rtx-5090'):
         openfhe_prefix=Path('/mock/openfhe'), output_dir=root / 'records',
         build_dir=root / 'build', budget_minutes=5, jobs=2, command_timeout=120,
         device_index=1, target=target, prepared_vectors=None, conversion_references=None, extended_probes=False,
-        defer_analysis=False, rotation_fixture=None, same_host_cpu=False))()
+        defer_analysis=False, rotation_fixture=None, keyswitch_fixture=None, same_host_cpu=False))()
 
 
 def profile_binaries(current):
@@ -35,6 +35,20 @@ def profile_binaries(current):
 
 
 class BatchTests(unittest.TestCase):
+    def test_keyswitch_timing_rejects_host_samples_and_sample_reordering(self):
+        rows = [
+            dict(schema=1, backend='cuda', timing='public_call_wall',
+                 ring_dimension=65536, active_q=towers, sample=index, elapsed_ns=100 * index)
+            for towers, index in product((5, 3), (1, 2))
+        ]
+        def jsonl(records):
+            return '\n'.join(map(json.dumps, records))
+        self.assertEqual(batch.summarize_keyswitch(jsonl(rows), 2)['5']['median_ns'], 150)
+        with self.assertRaises(ValueError):
+            batch.summarize_keyswitch(jsonl([rows[1], rows[0], *rows[2:]]), 2)
+        with self.assertRaises(ValueError):
+            batch.summarize_keyswitch(jsonl([rows[0] | {'backend': 'host_simulation'}, *rows[1:]]), 2)
+
     def test_same_host_plan_is_explicit_and_offline_mode_cannot_run_it(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -98,7 +112,8 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(plan['status'], 'PLANNED')
             self.assertFalse(plan['rentals_created'])
             args = gpu_session.parser().parse_args(plan['collector_arguments'])
-            self.assertEqual(args.architectures, '120')
+            self.assertEqual(args.architectures, '89')
+            self.assertEqual(plan['target']['model'], 'RTX 4080 SUPER')
             self.assertEqual(args.benchmark_scope, 'gpu-conversion')
             self.assertTrue(args.compare_ntt)
             self.assertFalse(args.skip_sanitizers)

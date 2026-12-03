@@ -635,13 +635,76 @@ unsigned benchmark_count(const char *argument, unsigned minimum, unsigned maximu
   const auto end = text.data() + text.size();
   const auto parsed = std::from_chars(text.data(), end, count);
   require(parsed.ec == std::errc{} && parsed.ptr == end && count >= minimum && count <= maximum,
-          "rotation benchmark requires 0..20 warmup pairs and 2..100 measured pairs");
+          "benchmark requires 0..20 warmups and 2..100 measured rounds");
   return count;
 }
 
 constexpr std::array<uint32_t, 2> rotation_benchmark_levels{0, 2};
 constexpr const char *rotation_fixture_header = "NTT CKKS rotation benchmark v1";
+constexpr const char *keyswitch_fixture_header = "NTT CKKS key switch benchmark v1";
 const std::vector<int32_t> rotation_benchmark_shifts{1, -1, 2, -2};
+
+void prepare_keyswitch_fixture(const CryptoContext<DCRTPoly> &cc, const char *path) {
+  require(!std::filesystem::exists(path), "key-switch fixture path already exists");
+  const auto original_keys = cc->KeyGen(), destination_keys = cc->KeyGen();
+  const auto key = cc->KeySwitchGen(original_keys.secretKey, destination_keys.secretKey);
+  const std::vector<double> slots{0.25, -0.5, 1.25, -2.0, 0.75, 0.125, 3.0, -1.0};
+  std::ofstream fixture(path, std::ios::binary);
+  require(bool(fixture), "cannot create key-switch fixture");
+  fixture << keyswitch_fixture_header << '\n';
+  Serial::Serialize(key, fixture, SerType::BINARY);
+  for (const uint32_t level : {0u, 2u}) {
+    const auto input = cc->Encrypt(original_keys.publicKey,
+        cc->MakeCKKSPackedPlaintext(slots, 1, level, nullptr, slots.size()));
+    auto reference = input->Clone();
+    cc->KeySwitchInPlace(reference, key);
+    check_decoded_slots(cc, destination_keys.secretKey, reference, slots);
+    Serial::Serialize(input, fixture, SerType::BINARY);
+    Serial::Serialize(reference, fixture, SerType::BINARY);
+  }
+  fixture.close();
+  require(bool(fixture), "cannot write key-switch fixture");
+}
+
+void benchmark_keyswitch(const CryptoContext<DCRTPoly> &cc, const char *path,
+                         unsigned warmups, unsigned samples) {
+  using Clock = std::chrono::steady_clock;
+  std::ifstream fixture(path, std::ios::binary);
+  std::string header;
+  require(bool(std::getline(fixture, header)) && header == keyswitch_fixture_header,
+          "invalid key-switch fixture header");
+  EvalKey<DCRTPoly> key;
+  Serial::Deserialize(key, fixture, SerType::BINARY);
+  require(key && key->GetCryptoContext() == cc, "key-switch fixture key context");
+#ifdef NTT_RESIDENT_CUDA
+  constexpr auto backend = "cuda";
+#else
+  constexpr auto backend = "host_simulation";
+#endif
+  for (const size_t active_q : {5u, 3u}) {
+    Ciphertext<DCRTPoly> input, reference;
+    Serial::Deserialize(input, fixture, SerType::BINARY);
+    Serial::Deserialize(reference, fixture, SerType::BINARY);
+    require(input && reference && input->GetCryptoContext() == cc &&
+                input->GetLevel() == 5 - active_q && input->GetElements().size() == 2 &&
+                input->GetElements()[0].GetNumOfElements() == active_q,
+            "key-switch fixture ciphertext or active Q level");
+    for (unsigned round = 0; round < warmups + samples; ++round) {
+      auto output = input->Clone();
+      const auto start = Clock::now();
+      ntt::openfhe::hybrid_key_switch_in_place(output, key, make_resident_session);
+      const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start);
+      require(*output == *reference, "timed key switch differs from saved OpenFHE ciphertext");
+      if (round >= warmups)
+        std::cout << "{\"schema\":1,\"backend\":\"" << backend
+                  << "\",\"timing\":\"public_call_wall\",\"ring_dimension\":" << N
+                  << ",\"active_q\":" << active_q << ",\"sample\":" << round - warmups + 1
+                  << ",\"elapsed_ns\":" << elapsed.count() << "}\n";
+    }
+  }
+  require(fixture.peek() == std::char_traits<char>::eof() && !fixture.bad(),
+          "unexpected bytes after key-switch fixture");
+}
 
 void prepare_rotation_fixture(const CryptoContext<DCRTPoly> &cc, const char *path) {
   const std::vector<double> slots{0.25, -0.5, 1.25, -2.0, 0.75, 0.125, 3.0, -1.0};
@@ -1027,15 +1090,20 @@ int main(int argc, char** argv) {
     const bool parameter_matrix = argc == 2 && std::string_view(argv[1]) == "--parameter-matrix";
     const bool rotation_prep = argc == 3 && std::string_view(argv[1]) == "--prepare-rotation";
     const bool rotation_benchmark = argc == 5 && std::string_view(argv[1]) == "--rotation-benchmark";
-    require(argc == 1 || basis_only || parameter_matrix || rotation_prep || rotation_benchmark,
+    const bool keyswitch_prep = argc == 3 && std::string_view(argv[1]) == "--prepare-keyswitch";
+    const bool keyswitch_benchmark = argc == 5 && std::string_view(argv[1]) == "--keyswitch-benchmark";
+    require(argc == 1 || basis_only || parameter_matrix || rotation_prep || rotation_benchmark ||
+                keyswitch_prep || keyswitch_benchmark,
             "usage: ntt_openfhe_hybrid [--basis-only | --parameter-matrix | --prepare-rotation FIXTURE | "
-            "--rotation-benchmark FIXTURE WARMUPS PAIRS]");
+            "--rotation-benchmark FIXTURE WARMUPS PAIRS | --prepare-keyswitch FIXTURE | "
+            "--keyswitch-benchmark FIXTURE WARMUPS SAMPLES]");
     if (parameter_matrix) {
       check_parameter_matrix();
       return 0;
     }
-    const auto warmups = rotation_benchmark ? benchmark_count(argv[3], 0, 20) : 0;
-    const auto pairs = rotation_benchmark ? benchmark_count(argv[4], 2, 100) : 0;
+    const bool timing = rotation_benchmark || keyswitch_benchmark;
+    const auto warmups = timing ? benchmark_count(argv[3], 0, 20) : 0;
+    const auto rounds = timing ? benchmark_count(argv[4], 2, 100) : 0;
     CCParams<CryptoContextCKKSRNS> config;
     config.SetRingDim(N);config.SetMultiplicativeDepth(4);config.SetScalingModSize(50);
     config.SetFirstModSize(60);config.SetScalingTechnique(FIXEDMANUAL);
@@ -1053,11 +1121,18 @@ int main(int argc, char** argv) {
       6511788946ULL,800790938143ULL,17749908910371ULL,11469071954203ULL};
     for (size_t l=0;l<8;++l) require(modulus(cp->GetParamsQP(),l)==fixed_q[l] && root(cp->GetParamsQP(),l)==fixed_psi[l],
                                    "pinned deterministic fixture parameters");
+    if (keyswitch_prep || keyswitch_benchmark) {
+      if (keyswitch_prep)
+        prepare_keyswitch_fixture(cc, argv[2]);
+      else
+        benchmark_keyswitch(cc, argv[2], warmups, rounds);
+      return 0;
+    }
     if (rotation_prep || rotation_benchmark) {
       if (rotation_prep)
         prepare_rotation_fixture(cc, argv[2]);
       else
-        benchmark_rotations(cc, argv[2], warmups, pairs);
+        benchmark_rotations(cc, argv[2], warmups, rounds);
       return 0;
     }
     std::cout << "CONTEXT N=" << N << " M=5 alpha=3 beta=2 K=" << cp->GetParamsP()->GetParams().size() << std::endl;

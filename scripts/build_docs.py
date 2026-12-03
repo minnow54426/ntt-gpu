@@ -524,7 +524,7 @@ def home_content(pages, entries):
     <h1>GPU NTT for CKKS</h1>
     <p class="site-lede">Learn how the NTT helps multiply polynomials, see the GPU test results, and follow the work toward OpenFHE integration.</p>
     <div class="site-hero-actions"><a class="site-primary-link" href="paired-ntt-native-analysis.html">Read the latest GPU analysis</a><a class="site-secondary-link" href="#all-pages">Browse all pages</a></div>
-    <div class="site-specs"><span>CKKS · Hybrid</span><span>N = 4,096–65,536</span><span>Target: RTX 5090</span></div>
+    <div class="site-specs"><span>CKKS · Hybrid</span><span>N = 4,096–65,536</span><span>Target: RTX 4080 SUPER</span></div>
   </div>
   <div class="site-checkpoint"><div class="site-checkpoint-label">Working day <span>{escape(state['Working day'])}</span></div>
     <div class="site-checkpoint-symbol" aria-hidden="true">⌁</div>
@@ -535,7 +535,7 @@ def home_content(pages, entries):
 </div>
 <div class="site-evidence-strip">
   <div><span class="site-evidence-label">Verified</span><strong><span class="site-status-dot"></span> Temporary GPU baseline passed</strong><p>Recorded answer checks, memory/threading checks and timings.</p></div>
-  <div><span class="site-evidence-label">Still pending</span><strong><span class="site-pending-dot"></span> RTX 5090 validation</strong><p>Validate the prepared resident conversion chain, then measure its costs.</p></div>
+  <div><span class="site-evidence-label">Still pending</span><strong><span class="site-pending-dot"></span> Refreshed GPU validation</strong><p>Check native correctness and profiler access on the RTX 4080 SUPER.</p></div>
   <div><span class="site-evidence-label">Current record</span><strong>{escape(latest)}</strong><p>Latest published journal entry.</p></div>
 </div>
 <section class="site-article" aria-labelledby="reading-path">
@@ -550,7 +550,7 @@ def home_content(pages, entries):
 <p>Start with a labelled diagram, choose a step and read its exact values. Use the two-dimensional diagram and text values to trace each change. These teaching examples do not run CUDA workloads.</p>
 <div class="site-visual-guides">{''.join(f'<a href="{route}#visual-{kind}"><strong>{title}</strong><span>{description}</span></a>' for kind, (title, route, description) in VISUAL_GUIDES.items())}</div>
 <h2 id="next-step">What comes next?</h2>
-<p>The RTX 4080 and 4080 SUPER provide native results for separate runs. The RTX 5090 remains a hardware validation target. Offline work continues on builds, CPU checks and profiling preparation.</p>
+<p>The <a href="rtx-4080-super.html">RTX 4080 SUPER</a> is our primary target. Earlier RTX 4080 runs retain their own measurements.</p>
 <p>Use the <a href="next-gpu-rental.html">current GPU session queue</a> for commands and the <a href="openfhe-integration-plan.html#live-tracker">live tracker</a> for acceptance requirements. D11/P2 stays open until its required evidence is recorded.</p>
 <details><summary>Useful words before you start</summary>
 <ul>

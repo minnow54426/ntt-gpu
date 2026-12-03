@@ -217,7 +217,7 @@ class RoutingTests(unittest.TestCase):
     def test_home_shows_current_evidence_without_old_pending_message(self):
         home = site.home_content(site.read_catalog()['pages'], site.read_journal())
         self.assertIn('Temporary GPU baseline passed', home)
-        self.assertIn('RTX 5090 validation', home)
+        self.assertIn('Refreshed GPU validation', home)
         self.assertIn('batch40-native-analysis.html', home)
         self.assertIn('id="all-pages"', home)
         self.assertNotIn('CUDA source exists', home)

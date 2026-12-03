@@ -426,7 +426,7 @@ def parser():
     result.add_argument('--openfhe-prefix', type=Path, required=True)
     result.add_argument('--build-dir', type=Path)
     result.add_argument('--output-dir', type=Path)
-    result.add_argument('--architectures', help='Default: 89;120 offline, native on a GPU')
+    result.add_argument('--architectures', help='Default: 89 offline, native on a GPU')
     result.add_argument('--jobs', type=int, default=2)
     result.add_argument('--cmake', default=tool('cmake'))
     result.add_argument('--ctest', default=tool('ctest'))
@@ -527,7 +527,7 @@ def main(argv=None, *, deadline=None):
     if args.mode == 'offline' and (args.benchmark or args.profile or args.resume or args.skip_sanitizers or args.architectures == 'native'):
         cli.error('Offline mode cannot execute a benchmark or use GPU/native execution flags')
     if args.mode != 'cpu':
-        args.architectures = args.architectures or ('89;120' if args.mode == 'offline' else 'native')
+        args.architectures = args.architectures or ('89' if args.mode == 'offline' else 'native')
     args.build_dir = args.build_dir or ROOT / {'offline': 'build/cuda-offline13',
                                              'gpu': 'build/native-gpu', 'cpu': 'build/native-cpu'}[args.mode]
     args.output_dir = args.output_dir or ROOT / ('bench-results-' + args.mode + '-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'))

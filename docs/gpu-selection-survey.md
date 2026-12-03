@@ -1,12 +1,12 @@
 # Choosing a GPU for CKKS
 
-This hardware assessment was recorded on November 6, 2026. RTX 5090 is the
-development choice; choosing production hardware still requires the tests
-below. The working set is all the arrays, keys and temporary buffers that
+This hardware assessment records the November 6, 2026 comparison. The
+current development target is the [RTX 4080 SUPER](rtx-4080-super.md). Choosing
+production hardware still requires the tests below. The working set is all the arrays, keys and temporary buffers that
 must fit in GPU memory at the same time. The listed specifications and old
 prices provide context; they are not live quotes or measured program speeds.
 
-## Decision
+## November 6 recommendation
 
 | Role | GPU | Reason |
 |---|---|---|
@@ -15,8 +15,9 @@ prices provide context; they are not live quotes or measured program speeds.
 | More capacity / enterprise support | RTX PRO 6000 Blackwell | 96 GB ECC; evaluate when the working set exceeds 32 GB |
 | Later production comparison | H200 / B200 | Larger HBM and bandwidth; benchmark the complete workload |
 
-Use the 5090 for development. Select a production GPU only after measuring
-resident memory and end-to-end Hybrid key switching.
+The survey originally recommended the RTX 5090 for development. The
+production GPU decision depends on measured resident memory and end-to-end
+Hybrid key switching.
 
 <div id="why-fp8-and-fp16-marketing-does-not-answer-our-question" aria-hidden="true"></div>
 
@@ -141,7 +142,7 @@ records. Keep kernel-only and transfer-inclusive timing separate.
 
 ### Selection rule
 
-Keep RTX 5090 as the primary choice if all required data fit in its memory
+The November 6 recommendation favored the RTX 5090 if all data fit in its memory
 and the complete operation takes no more than 15% longer than on the fastest
 tested card. If memory capacity is the only problem, compare RTX PRO 6000
 with the rental and deployment cost of H200. Use profiling to learn whether
@@ -152,6 +153,6 @@ changing the arithmetic or buying different hardware.
 
 ## Decision to revisit
 
-Keep RTX 5090 as the development target. Revisit production hardware after
-measuring the complete workload, memory footprint and cost. Tensor throughput
+Development now targets the RTX 4080 SUPER. Revisit production hardware
+after measuring the complete workload, memory footprint and cost. Tensor throughput
 alone cannot rank exact modular arithmetic.

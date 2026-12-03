@@ -133,6 +133,21 @@ class HandoffTests(unittest.TestCase):
         manifest_path.write_text(original_manifest)
         self.assertEqual(handoff.verify_bundle(self.output)['target'], 'rtx-4080-super')
 
+    def test_optional_keyswitch_fixture_is_verified_and_added_to_the_native_plan(self):
+        fixture = self.base / 'keyswitch.bin'
+        fixture.write_bytes(handoff.KEYSWITCH_HEADER + b'Fixture for planning only')
+        with contextlib.redirect_stdout(io.StringIO()):
+            handoff.create_bundle(self.repo, self.inputs, self.rotation, self.output,
+                                  'rtx-4080', keyswitch=fixture)
+        manifest = handoff.verify_bundle(self.output)
+        checksum = handoff.digest(fixture)
+        self.assertEqual(manifest['files']['keyswitch-benchmark.bin'], checksum)
+        plan = json.loads(handoff.run(
+            [sys.executable, self.output / 'handoff.py', 'plan', self.output, self.repo], self.base))
+        self.assertEqual(plan['keyswitch_fixture_sha256'], checksum)
+        self.assertIn('--keyswitch-fixture', plan['gpu_command_for_later'])
+        self.assertFalse(plan['same_host_cpu'])
+
     def test_dirty_source_incomplete_matrix_and_bad_rotation_never_create_package(self):
         dirty = self.repo / 'uncommitted'
         dirty.write_text('pending')

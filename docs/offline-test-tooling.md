@@ -2,7 +2,7 @@
 
 # Collect GPU and CPU measurements separately
 
-For a complete RTX 5090 session, the
+For a complete RTX 4080 SUPER session, the
 [rental batch](next-gpu-rental.md#run-the-queue-as-one-batch) wraps this
 collector with a shared time budget, ordered repeats, separate profiling
 attempts and verified archive creation. Plan and offline modes require no

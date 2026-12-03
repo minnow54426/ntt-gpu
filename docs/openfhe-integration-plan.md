@@ -14,10 +14,10 @@ milestone and P labels a phase; neither is a calendar date or a continuous
 rental period. Preparation may happen early, but a phase closes only after its
 acceptance checks pass.
 
-Target OpenFHE 1.6.1 and N=65536. Use the RTX 4080 SUPER for development and
-retain the RTX 5090 as a hardware validation target. Baseline
+Target OpenFHE 1.6.1 and N=65536. Use the [RTX 4080 SUPER](rtx-4080-super.md)
+as the primary target for development and native acceptance. Baseline
 benchmarks also span N=4096–65536 and 30/50/55/60-bit primes in `uint64_t`.
-Last reviewed: 2026-12-01 (Asia/Shanghai).
+Last reviewed: 2026-12-03 (Asia/Shanghai).
 
 ## Live tracker
 
@@ -25,7 +25,7 @@ Last reviewed: 2026-12-01 (Asia/Shanghai).
 |---|---|
 | Working day | **D11** |
 | Active phase | **P2 — first RTX GPU baseline (Ada diagnostic passed)** |
-| Active task | Use RTX 4080-class Ada cards for routine native checks and tuning while RTX 5090 access is limited |
+| Active task | Validate and tune on the RTX 4080 SUPER |
 | Next gate | P2: compare CUDA and OpenFHE answers on real hardware, then record the GPU and baseline measurements (D11–D15) |
 | Overall state | In progress; the temporary Ada GPU was tested, while primary-device and other required P2 checks remain unfinished |
 
@@ -39,7 +39,8 @@ The [December 1 RTX 4080 run](journal/2026-12-01.md#run-the-frozen-validation-ba
 used frozen source `cd3b2f2` from the November 29 handoff. Both schedules
 passed the expanded Hybrid fixture, including three prime settings, digit
 group sizes 1/2/3 and all five active levels. Timing and Nsight Systems
-records are available. RTX 5090 validation and hardware counters remain open.
+records are available. The refreshed RTX 4080 SUPER build and hardware counters
+still need native validation.
 
 The [host-table cache prototype](device-backend-contract.md#offline-host-table-cache)
 prepares B07's shared construction, leases and memory-admission rules on CPU.
@@ -48,9 +49,8 @@ It is separate from CUDA dispatch and does not close a native or production gate
 See the [next GPU rental queue](next-gpu-rental.md) for the offline work and
 the order of the bundled native checks.
 
-Hardware: RTX 4080 SUPER working baseline, with the RTX 5090 retained for
-target validation. Keep benchmark results tied to the exact card and repeat
-comparisons on the 5090 when available. See the
+Hardware: RTX 4080 SUPER primary target. Keep the earlier results for each
+card separately identified by model and source revision. See the
 [GPU comparison](gpu-selection-survey.md).
 
 Read the tracker as follows: `DONE` means its acceptance checks passed;
@@ -63,7 +63,7 @@ a separate reference calculation used to check answers.
 |---|---:|---|---|
 | P0 — pre-plan correctness baseline | Before D1 | DONE | CPU oracle, schedule simulator, CUDA source, exact OpenFHE NTT gate |
 | P1 — contracts and architecture | D1–D10 | DONE | [Accepted ADR](architecture-decision.md), frozen operation graph and [implementation backlog](implementation-backlog.md) |
-| P2 — first RTX GPU baseline | D11–D15 | IN PROGRESS | Native Ada diagnostic passed; RTX 5090 evidence, failure injection and full profiling pending |
+| P2 — first RTX GPU baseline | D11–D15 | IN PROGRESS | Native Ada diagnostic passed; refreshed RTX 4080 SUPER validation, failure injection and full profiling pending |
 | P3 — production GPU NTT | D16–D40 | NOT STARTED | Tuned, device-resident NTT dispatch |
 | P4 — exact base-conversion model | D41–D49 | NOT STARTED | OpenFHE-exact CPU Q↔QP oracle and fixtures |
 | P5 — GPU base conversion | D50–D61 | NOT STARTED | Exact and tuned ModUp/ModDown kernels |
@@ -153,7 +153,7 @@ P1 exit gate:
 The [November 14 temporary Ada batch](batch40-native-analysis.md) passed 29
 native CTests, eight sanitizer runs and 280 GPU timing jobs. A separate M1 Pro
 baseline covered 140 CPU jobs. The reported GPU was RTX 4080 SUPER/compute 8.9,
-not the primary RTX 5090 or planned RTX 4090 control. Hardware counters were
+which is now the primary target. Hardware counters were
 blocked by the provider.
 
 Later [offline preparation](offline-gpu-preparation.md) and the
@@ -168,7 +168,7 @@ driver/context failure handling and hardware-counter profiling remain open.
 The November 24 run exercised the resident ModUp/ModDown composition and
 the prepared OpenFHE reference replay on the RTX 4080 SUPER. Next, run new
 native checks and controlled timing comparisons on the available Ada card.
-Repeat the hardware gates when an RTX 5090 is available. Use the
+Run the hardware gates for the refreshed source on an RTX 4080 SUPER. Use the
 [split collector](offline-test-tooling.md#collector-and-validation) for GPU-only
 measurements and collect the CPU baseline locally.
 

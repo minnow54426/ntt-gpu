@@ -48,7 +48,7 @@ Sources: [range helper](../include/ntt/benchmark_profile.hpp),
 
 Do the builds, host tests and documentation on a CPU machine. Rent a GPU when
 ready to run native CUDA checks and collect measurements. The main target is
-RTX 5090 at N=65536; RTX 4090 is the planned control.
+RTX 4080 SUPER at N=65536.
 
 A [November 14 Ada run](batch40-native-analysis.md) passed its selected native
 tests. The current source includes later changes, especially the resident
@@ -171,8 +171,8 @@ it predates the new resident path and cannot validate it.
 
 ## 5. First session on real hardware
 
-Choose an RTX 5090 image for the primary target. An RTX 4090 can establish the
-control run; label it accordingly and leave primary-device evidence open.
+Choose an RTX 4080 SUPER for the primary run. Record other rental cards by
+exact model.
 Use an image with a matching NVIDIA driver, CUDA compiler, Compute Sanitizer,
 and Nsight tools for later profiling. Native architecture mode needs CMake 3.24+.
 

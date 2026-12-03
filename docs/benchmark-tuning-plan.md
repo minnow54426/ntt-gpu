@@ -1,9 +1,9 @@
 # GPU NTT benchmark and tuning plan
 
-**Primary target:** NVIDIA RTX 5090 (`sm_120`)  
-**Cross-architecture control:** NVIDIA RTX 4090 (`sm_89`)  
-**Workload target:** OpenFHE 1.6.1 CKKS with Hybrid key switching  
-**Primary ring dimension:** `65536`; regression/benchmark sweep: `4096`–`65536`
+- **Primary target:** NVIDIA RTX 4080 SUPER (`sm_89`)
+- **Optional comparison:** NVIDIA RTX 4080 (`sm_89`)
+- **Workload target:** OpenFHE 1.6.1 CKKS with Hybrid key switching
+- **Primary ring dimension:** `65536`; regression/benchmark sweep: `4096`–`65536`
 
 A kernel is a function executed by many GPU threads. Choose between kernel
 versions by checking their answers and measuring them at N=65536. Latency
@@ -13,8 +13,8 @@ whether CPU–GPU transfers are included.
 
 The [full-matrix report](batch40-native-analysis.md) records the temporary Ada
 baseline. The [earlier diagnostic analysis](first-native-analysis.md) explains
-why its single averaged row was insufficient. Neither supplies an RTX 5090
-result or an accepted hardware-counter bottleneck diagnosis.
+why its single averaged row was insufficient. A refreshed RTX 4080 SUPER
+run and a hardware-counter bottleneck diagnosis are still pending.
 
 ## 1. Implementations to compare
 
@@ -49,7 +49,7 @@ The minimum matrix is:
 | Direction | forward, inverse, forward–pointwise–inverse |
 | Objective | single-operation latency and steady-state throughput |
 | Transfer policy | device-resident, pinned end-to-end, pageable end-to-end |
-| GPU | RTX 5090 primary; RTX 4090 control |
+| GPU | RTX 4080 SUPER primary; RTX 4080 optional |
 
 Take tower and Hybrid digit counts from the pinned OpenFHE parameter sets:
 [`PrecomputeCRTTables`](https://github.com/openfheorg/openfhe-development/blob/b59e1f291965f14fbee5172cd83a20f5b856204f/src/pke/lib/schemerns/rns-cryptoparameters.cpp#L88-L134) defines the full-context partitions,
@@ -144,7 +144,7 @@ comparison tables.
 3. Sweep launch and staging parameters at N=65536.
 4. Profile the best latency and throughput candidates with Nsight Compute.
 5. Repeat using realistic RNS tower and Hybrid digit batches.
-6. Validate finalists on RTX 4090 to identify architecture-specific choices.
+6. Validate finalists on RTX 4080 SUPER. Compare other GPUs when useful.
 7. Record the winner in a dispatch table keyed by GPU capability, ring
    dimension, tower/batch range, and latency/throughput mode.
 8. Re-run the complete Hybrid key-switch and inference benchmarks. A locally
@@ -156,8 +156,7 @@ comparison tables.
 - Exact forward/inverse agreement for every supported `N` and OpenFHE modulus.
 - No silent fallback to device-side integer remainder in optimized kernels.
 - No benchmark mixes kernel-only and end-to-end timing boundaries.
-- A selected latency and throughput implementation exists for N=65536 on RTX 5090.
-- RTX 4090 results either validate the same dispatch or document a separate one.
+- A selected latency and throughput implementation exists for N=65536 on RTX 4080 SUPER.
 - Full Hybrid key-switch and inference results accompany NTT microbenchmarks.
 - The HTML explainer identifies which schedule is the correctness baseline and
   which implementation the tuner selected for each workload class.

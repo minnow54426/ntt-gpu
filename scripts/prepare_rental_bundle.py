@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ('rtx-4080-super', 'rtx-4080', 'rtx-5090')
 CELLS = tuple(product((4096, 65536), (3, 40), (30, 60)))
 ROTATION_HEADER = b'NTT CKKS rotation benchmark v1\n'
+KEYSWITCH_HEADER = b'NTT CKKS key switch benchmark v1\n'
 
 
 def digest(path):
@@ -69,6 +70,9 @@ def plan_command(repo, bundle, target, build, output, cuda_root, openfhe_prefix,
             '--openfhe-prefix', openfhe_prefix]
     if same_host_cpu:
         command.append('--same-host-cpu')
+    keyswitch = bundle / 'keyswitch-benchmark.bin'
+    if keyswitch.is_file():
+        command.extend(['--keyswitch-fixture', keyswitch])
     return command
 
 
@@ -127,7 +131,7 @@ def verify_bundle(directory):
     return manifest
 
 
-def create_bundle(repo, prepared, rotation, output, target, verification_dir=None):
+def create_bundle(repo, prepared, rotation, output, target, verification_dir=None, *, keyswitch=None):
     repo, prepared = repo.resolve(), prepared.resolve()
     if target not in TARGETS:
         raise ValueError('Unsupported GPU target')
@@ -149,6 +153,11 @@ def create_bundle(repo, prepared, rotation, output, target, verification_dir=Non
         if stream.read(len(ROTATION_HEADER)) != ROTATION_HEADER:
             raise ValueError('Invalid rotation fixture header')
     rotation_hash = digest(rotation)
+    if keyswitch is not None:
+        with regular(keyswitch).open('rb') as stream:
+            if stream.read(len(KEYSWITCH_HEADER)) != KEYSWITCH_HEADER:
+                raise ValueError('Invalid key-switch fixture header')
+        keyswitch_hash = digest(keyswitch)
     verification = {}
     if verification_dir is not None:
         inventory = list(verification_dir.rglob('*'))
@@ -170,6 +179,11 @@ def create_bundle(repo, prepared, rotation, output, target, verification_dir=Non
     shutil.copyfile(rotation, output / 'rotation-benchmark.bin')
     if digest(output / 'rotation-benchmark.bin') != rotation_hash:
         raise ValueError('Rotation fixture changed during copy')
+    if keyswitch is not None:
+        destination = output / 'keyswitch-benchmark.bin'
+        shutil.copyfile(keyswitch, destination)
+        if digest(destination) != keyswitch_hash:
+            raise ValueError('Key-switch fixture changed during copy')
     for relative, checksum in verification.items():
         destination = output / 'verification' / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -199,6 +213,7 @@ def create_bundle(repo, prepared, rotation, output, target, verification_dir=Non
         'Follow docs/next-gpu-rental.md from the restored checkout. Include --rotation-fixture,\n'
         '--extended-probes and --defer-analysis in the actual native command.\n'
         'Use plan --same-host-cpu only when measuring a CPU baseline on the rental itself.\n'
+        'If the handoff includes a key-switch fixture, the plan adds its native timing.\n'
         'Export and verify the result archive before stopping provider billing.\n')
     if source_revision(repo) != revision:
         raise ValueError('Source revision changed while creating the handoff')
@@ -222,6 +237,8 @@ def main(argv=None):
     create.add_argument('--repo', type=Path, default=ROOT)
     create.add_argument('--prepared-vectors', type=Path, required=True)
     create.add_argument('--rotation-fixture', type=Path, required=True)
+    create.add_argument('--keyswitch-fixture', type=Path,
+                        help='Include the prepared full Hybrid key-switch timing fixture')
     create.add_argument('--output-dir', type=Path, required=True)
     create.add_argument('--verification-dir', type=Path,
                         help='Retain existing offline logs with their original revision and scope')
@@ -242,7 +259,8 @@ def main(argv=None):
     try:
         if args.action == 'create':
             result = create_bundle(args.repo, args.prepared_vectors, args.rotation_fixture,
-                                   args.output_dir, args.target, args.verification_dir)
+                                   args.output_dir, args.target, args.verification_dir,
+                                   keyswitch=args.keyswitch_fixture)
         else:
             manifest = verify_bundle(args.bundle)
             result = dict(status='VERIFIED', source_commit=manifest['source_commit'], gpu_execution='NOT_RUN')

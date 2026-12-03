@@ -11,7 +11,7 @@ Finally connect the GPU implementation to the OpenFHE cryptography library.
 **What works:** the [December 1 RTX 4080 run](docs/paired-ntt-native-analysis.md#december-1-rtx-4080-results)
 matched pinned OpenFHE for NTT, resident ModUp/ModDown, and Hybrid key
 switching, relinearization and rotations on the frozen revision.
-**Next:** continue tuning on Ada and validate the RTX 5090 separately.
+**Next:** validate and tune the refreshed build on the [RTX 4080 SUPER](docs/rtx-4080-super.md).
 The main workload has 65,536 coefficients.
 
 ## Build & test
@@ -86,7 +86,7 @@ Match inputs and repetitions before comparing CPU/GPU results. Each report
 keeps its own machine, build and timing boundary. Use a new record directory
 when changing the mode or scope.
 
-The default build targets `sm_89` and, with CUDA 12.8+, `sm_120`. For one known
+The default build targets `sm_89` for the RTX 4080 SUPER. For one known
 GPU, use `-DCMAKE_CUDA_ARCHITECTURES=native` (CMake 3.24+).
 
 Default CUDA uses one OpenFHE-style group twiddle per butterfly, with the same
@@ -140,7 +140,7 @@ to inspect blocks, threads, pairs, and twiddle exponents.
 | Deliverable | State |
 |---|---|
 | CPU reference, oracle, schedule simulation | Complete |
-| CUDA kernels and automatic GPU test registration | Native Ada diagnostic passed; RTX 5090 validation pending |
+| CUDA kernels and automatic GPU test registration | Native Ada diagnostic passed; refreshed RTX 4080 SUPER validation pending |
 | Named-device baseline and tuning | Initial Ada sample collected; full profiling/tuning pending |
 | Base conversion and Hybrid key switching | Planned |
 | OpenFHE integration with CPU fallback | Planned |

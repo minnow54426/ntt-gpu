@@ -2,7 +2,9 @@
 
 **Checked November 13, 2026 · single-GPU CUDA development · N=65536**
 
-Start with a short **RTX 5090** rental billed as you use it (on-demand).
+This historical survey covered short **RTX 5090** rentals billed as you use
+them (on-demand). The [current rental queue](next-gpu-rental.md) targets the
+RTX 4080 SUPER.
 Compare RunPod Community Cloud with verified Vast.ai offers. Choose a machine
 that supports our compiler and performance-measurement tools, then compare
 the cost of the whole session. Keep an RTX

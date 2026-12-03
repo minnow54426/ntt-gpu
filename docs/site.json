@@ -11,7 +11,7 @@
       "summary": "Build the CPU version first and learn which GPU results have been checked.",
       "takeaways": [
         "You can build and test this project without a GPU. Start with the CPU commands and the eight-value debugging example.",
-        "The December 1 RTX 4080 run verified resident NTT, conversion and Hybrid on the frozen revision. RTX 5090 validation remains open."
+        "The December 1 RTX 4080 run verified resident NTT, conversion and Hybrid on the frozen revision. The RTX 4080 SUPER is the primary target."
       ],
       "next_page": "vscode-debugging.html",
       "prerequisite": "No GPU or prior project setup is required.",
@@ -255,7 +255,7 @@
       "url": "cuda-kernel-optimization-survey.html",
       "title": "CUDA kernel optimization",
       "group": "Research",
-      "summary": "Profile CUDA kernel bottlenecks and prioritize experiments for the RTX 5090 NTT.",
+      "summary": "Profile CUDA kernel bottlenecks and prioritize experiments for the GPU NTT.",
       "takeaways": [
         "Separate individual kernel timings, GPU operation timings and host-visible latency.",
         "Use the baseline profile to order tests of fixed-twiddle reduction, coalesced loading and inverse normalization fusion."
@@ -287,7 +287,7 @@
       "group": "Research",
       "summary": "Choose a GPU by measuring this integer workload and its memory needs.",
       "takeaways": [
-        "RTX 5090 is the development target; RTX 4090 is the planned comparison device. Consider larger cards when measured memory use or speed justifies them.",
+        "This survey records earlier comparisons. The current target is RTX 4080 SUPER.",
         "Published bandwidth and Tensor Core scores do not predict exact modular arithmetic speed. Compare complete operations with matching inputs."
       ],
       "next_page": "gpu-rental-market-survey.html",
@@ -359,7 +359,7 @@
       "summary": "Read the sequence of work and the checks required to finish each phase.",
       "takeaways": [
         "Build the NTT first, then prime-basis conversion, Hybrid key switching and OpenFHE integration. D labels a working milestone, not a calendar date.",
-        "D11/P2 remains open. The current Ada batch passed, while RTX 5090 acceptance, driver/context failure handling and hardware counters remain pending."
+        "D11/P2 remains open. The current Ada batch passed, while validation of the refreshed RTX 4080 SUPER build, driver/context failure handling and hardware counters remain pending."
       ],
       "next_page": "implementation-backlog.html",
       "prerequisite": "Start with the live tracker. D labels working milestones, not calendar dates.",
@@ -418,7 +418,7 @@
       "summary": "Run native checks, measurements and evidence export as one bounded batch on the selected card.",
       "takeaways": [
         "Use the RTX 4080 SUPER as the working baseline. Select the exact model so timing records stay comparable.",
-        "The batch runs 64 measurement jobs and 56 sanitizer commands, followed by ordered repeats, profiles and a verified archive. RTX 5090 acceptance remains open."
+        "The batch runs 64 measurement jobs and 56 sanitizer commands, followed by ordered repeats, profiles and a verified archive. The refreshed RTX 4080 SUPER run remains open."
       ],
       "next_page": "offline-test-tooling.html",
       "prerequisite": "Finish offline preparation and use fresh directories for the next hardware run.",
@@ -468,6 +468,20 @@
       ],
       "next_page": "project.html",
       "prerequisite": "Use a local checkout and Python. GPU access is not needed for documentation edits.",
+      "visual_guide": "memory"
+    },
+    {
+      "source": "docs/rtx-4080-super.md",
+      "url": "rtx-4080-super.html",
+      "title": "RTX 4080 SUPER for CUDA",
+      "group": "Start here",
+      "summary": "Understand threads, warps, registers and occupancy on our target GPU.",
+      "takeaways": [
+        "Our 256-thread blocks hold eight warps.",
+        "Register use per thread helps determine how many blocks can fit on an SM."
+      ],
+      "next_page": "cuda-kernel-design.html",
+      "prerequisite": "Start with the thread and block examples in this guide.",
       "visual_guide": "memory"
     }
   ]

@@ -3,15 +3,15 @@
 Use one prepared session to check answers, collect timings and export evidence.
 Run standalone CPU checks, input preparation and analysis off the rental.
 Build on compatible Linux before renting when possible.
-The working card is **RTX 4080 SUPER**. A standard RTX 4080 is also supported;
-record it separately. RTX 5090 validation remains a later requirement.
+The primary target is **RTX 4080 SUPER**. A standard RTX 4080 is also supported;
+record its results separately.
 
 | Evidence | Current scope |
 |---|---|
 | November 24 Ada run | NTT, resident conversion and reference replay passed native checks; CUDA/NVTX tracing worked |
 | December 1 RTX 4080 run | Frozen `cd3b2f2` passed native NTT, conversion and Hybrid on both schedules, all sanitizer checks, and paired rotation timing |
 | Hardware counters | The November 24 and December 1 instances returned `ERR_NVGPUCTRPERM`. Nsight Systems captured both sessions |
-| D11/P2 | RTX 5090 and counter acceptance remain open |
+| D11/P2 | Refreshed RTX 4080 SUPER validation and counter acceptance remain open |
 
 Keep results tied to their source revision and exact card. See the
 [paired Ada analysis](paired-ntt-native-analysis.md#what-changed-in-the-november-24-ada-results)
@@ -59,9 +59,8 @@ python3 scripts/gpu_rental_batch.py --mode offline --target rtx-4080-super \
 ```
 
 `OFFLINE_READY` means compilation and host checks passed, with no GPU
-execution. Use `--target rtx-4080` for that model or `--target rtx-5090` for
-sm_120. Ada targets compile for sm_89. Existing invocations without a target
-still default to RTX 5090, so specify the intended card explicitly.
+execution. The default target is RTX 4080 SUPER (`sm_89`). Use
+`--target rtx-4080` for the standard RTX 4080, or select another model explicitly.
 The normal batch uses fresh builds. Advanced reuse of verified binaries belongs
 to the [direct collector](offline-test-tooling.md#reuse-verified-offline-builds).
 
@@ -76,6 +75,28 @@ Timings include session setup, input/key transfers, computation and output
 restoration. Correctness comparisons run outside the timer. The archive
 retains raw pairs, the fixture hash and median paired speedup. Only CUDA
 records count as native performance evidence.
+
+### Measure the complete Hybrid key switch
+
+Generate the fixture locally with the pinned OpenFHE host build:
+
+```sh
+build/openfhe-compat/ntt-build/ntt_openfhe_hybrid \
+  --prepare-keyswitch build/keyswitch-benchmark-input.bin
+```
+
+Pass `--keyswitch-fixture build/keyswitch-benchmark-input.bin` to the
+handoff's `create` command. The restored plan adds this benchmark after
+native checks. The fixture contains ciphertexts, an evaluation key and
+reference outputs. Key generation and reference computation run locally.
+
+The batch records two warmups and ten CUDA wall-time samples at each of
+five and three active Q towers, at N=65,536. The timer includes the
+adapter's validation, packing, session setup, key and input uploads, the
+Hybrid calculation, and result import. Each sample opens a new session.
+Cloning the input and checking exact ciphertext equality are outside
+the timer. Raw samples and median latency describe the current full call.
+Persistent-key warm timing remains a separate measurement.
 
 ## Run the queue as one batch
 
@@ -178,7 +199,7 @@ after cutoff. **The script does not stop provider billing.**
 | 3 | Run the matched eight-workload matrix | 64 measurement jobs and 56 sanitizer commands across both schedules |
 | 4 | Run controlled NTT comparisons | Resident NTT repeat; 30/60-bit, 40-tower public-call repeats |
 | 5 | Optional same-host comparison | 48 additional measurement jobs if a CPU baseline from this exact host is required |
-| 6 | Compare individual and hoisted rotations | Ordered pairs from the prepared OpenFHE fixture |
+| 6 | Time CKKS rotations and full Hybrid key switching | Rotation pairs and, when the key-switch fixture is included, full-call wall times with exact ciphertext checks |
 | 7 | Capture operation profiles | Separate NTT/conversion captures and the 40-tower conversion timeline/SQLite export |
 | 8 | Export and verify | Raw records, hashes, analysis inputs and archive |
 

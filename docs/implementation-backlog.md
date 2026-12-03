@@ -9,7 +9,7 @@ to call it complete. Those checks are its acceptance criteria. The
 defines the behavior each task must preserve.
 
 **Current state:** D11/P2 remains open. The temporary Ada baseline is measured;
-RTX 5090 acceptance and remaining native failure/profiling checks are pending.
+Refreshed RTX 4080 SUPER validation and native failure/profiling checks are pending.
 Tasks B01–B04 have local preparation and some results from real GPU runs.
 B06 has a limited prototype verified on reported compute 8.9. B05 and B09
 also have native arithmetic/conversion checks from the November 19 batch. Production
@@ -57,10 +57,8 @@ compiler/runtime; host compiler; OS; CMake flags; source commit; OpenFHE commit,
 NativeInteger size and build options. Record clocks/power mode and profiler
 versions before performance measurements.
 
-Use RTX 4080 SUPER as the working baseline and retain RTX 5090 for target
-validation. Label each exact card and keep the primary-device gate open. Use native
-architecture compilation on the selected device; `sm_120` requires an appropriate
-toolkit (the current configured target starts at CUDA 12.8).
+Use RTX 4080 SUPER as the primary target. Label each exact card and use
+`sm_89` for the RTX 4080 SUPER build.
 
 **Acceptance:** checked-in or attached environment record plus successful device,
 compiler and driver queries. A CPU machine, toolkit version string alone, or PTX
@@ -68,8 +66,7 @@ fallback without a native build does not complete B01/B02. This task does not
 provision or rent hardware as part of D10.
 
 **Evidence so far:** the November 14 [Ada diagnostic](journal/2026-11-14.md)
-recorded native execution on a machine reporting RTX 4080 SUPER. It is neither
-the primary RTX 5090 nor the planned RTX 4090 control.
+recorded native execution on an RTX 4080 SUPER with the earlier source.
 
 ### B02 — native build and baseline safety
 
@@ -192,8 +189,7 @@ policy. Alternative encodings need a superseding contract, not a changed label.
 ### B06 — resident runtime and registry
 
 The November 19 batch passed the resident exactness and selected sanitizer
-checks on reported compute 8.9. Driver/context failure handling and primary
-RTX 5090 acceptance remain open.
+checks on reported compute 8.9. Driver/context failure handling and validation of the refreshed RTX 4080 SUPER build remain open.
 
 
 Offline preparation 2026-11-16: the [resident-chain prototype](resident-operation-chain.md)

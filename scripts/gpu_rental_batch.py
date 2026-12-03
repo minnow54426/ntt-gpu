@@ -28,13 +28,39 @@ GPU_TARGETS = {
 }
 ROTATION_WARMUPS, ROTATION_PAIRS = 2, 10
 ROTATION_FIXTURE_HEADER = b'NTT CKKS rotation benchmark v1\n'
+KEYSWITCH_FIXTURE_HEADER = b'NTT CKKS key switch benchmark v1\n'
+KEYSWITCH_WARMUPS, KEYSWITCH_SAMPLES = 2, 10
 
 
 def rotation_fixture_digest(path):
+    return fixture_digest(path, ROTATION_FIXTURE_HEADER)
+
+
+def fixture_digest(path, header):
     with path.open('rb') as stream:
-        if stream.read(len(ROTATION_FIXTURE_HEADER)) != ROTATION_FIXTURE_HEADER:
-            raise ValueError('Invalid CKKS rotation fixture header')
+        if stream.read(len(header)) != header:
+            raise ValueError(f'Invalid CKKS benchmark fixture header: {path}')
     return digest(path)
+
+
+def summarize_keyswitch(raw, samples, backend='cuda'):
+    rows = [json.loads(line) for line in raw.splitlines()]
+    if len(rows) != 2 * samples:
+        raise ValueError('Missing or extra key-switch samples')
+    results = {}
+    for level, active_q in enumerate((5, 3)):
+        durations = []
+        for index, row in enumerate(rows[level * samples:(level + 1) * samples], 1):
+            expected = dict(schema=1, backend=backend, timing='public_call_wall',
+                            ring_dimension=65536, active_q=active_q, sample=index)
+            if not isinstance(row, dict) or any(row.get(k) != v for k, v in expected.items()):
+                raise ValueError('Key-switch sample workload, backend or order differs')
+            duration = row.get('elapsed_ns')
+            if type(duration) is not int or duration <= 0:
+                raise ValueError('Key-switch timings must be positive integer nanoseconds')
+            durations.append(duration)
+        results[str(active_q)] = dict(median_ns=median(durations), samples=len(durations))
+    return results
 
 
 def summarize_rotation_pairs(raw, warmups, pairs, backend='cuda'):
@@ -91,6 +117,8 @@ def make_plan(args):
         tasks.append('Same-host sequential OpenFHE versus CUDA: eight cells, two reversed passes, 48 measurement jobs')
     if args.rotation_fixture is not None:
         tasks.append('Paired CKKS rotation timing with a local OpenFHE fixture')
+    if args.keyswitch_fixture is not None:
+        tasks.append('Full Hybrid key-switch timing with a local OpenFHE fixture')
     tasks.append('Independent nsys and ncu captures for resident NTT and conversion')
     if args.extended_probes:
         tasks.append('40-tower conversion CUDA/NVTX timeline and SQLite export')
@@ -105,6 +133,7 @@ def make_plan(args):
                     scope_order=list(same_host_comparison.ORDER), cells=8, measurement_jobs=48)
                     if args.same_host_cpu else None,
                 rotation_fixture=str(args.rotation_fixture.resolve()) if args.rotation_fixture else None,
+                keyswitch_fixture=str(args.keyswitch_fixture.resolve()) if args.keyswitch_fixture else None,
                 target=dict(model=model, compute_cap=capability, cuda_architecture=architecture),
                 output_dir=str(output), build_dir=str(build),
                 collector_command=[sys.executable, str(ROOT / 'scripts/gpu_session.py'), *collector],
@@ -279,6 +308,19 @@ class Batch:
             summary=summarize_rotation_pairs(raw, ROTATION_WARMUPS, ROTATION_PAIRS))
         self.save()
 
+    def benchmark_keyswitch(self, fixture, checksum):
+        binary = self.build / 'group_twiddle_ct/ntt_resident_cuda_hybrid'
+        name = 'ckks-keyswitch'
+        raw = self.run(name, [binary, '--keyswitch-benchmark', fixture, KEYSWITCH_WARMUPS, KEYSWITCH_SAMPLES])
+        if fixture_digest(fixture, KEYSWITCH_FIXTURE_HEADER) != checksum:
+            raise ValueError('CKKS key-switch fixture changed during the rental')
+        log = name + '.log'
+        self.report['keyswitch_benchmark'] = dict(
+            warmups=KEYSWITCH_WARMUPS, samples=KEYSWITCH_SAMPLES, fixture_sha256=checksum,
+            binary_sha256=digest(binary), raw_log=log, raw_sha256=digest(self.output / log),
+            summary=summarize_keyswitch(raw, KEYSWITCH_SAMPLES))
+        self.save()
+
     def profiles(self):
         paired = self.output / 'paired/group_twiddle_ct'
         for profiler in ('nsys', 'ncu'):
@@ -347,6 +389,8 @@ class Batch:
                 gpu_session.validate_prepared_inputs(gpu_session.parser().parse_args(collector))
             fixture = self.args.rotation_fixture
             fixture_checksum = rotation_fixture_digest(fixture) if fixture is not None else None
+            keyswitch = self.args.keyswitch_fixture
+            keyswitch_checksum = fixture_digest(keyswitch, KEYSWITCH_FIXTURE_HEADER) if keyswitch else None
             if self.args.mode == 'gpu':
                 os.environ['CUDA_VISIBLE_DEVICES'] = self.preflight()
                 self.start_clock()
@@ -370,6 +414,8 @@ class Batch:
                     same_host_comparison.collect(self)
                 if fixture is not None:
                     self.benchmark_rotations(fixture.resolve(), fixture_checksum)
+                if keyswitch is not None:
+                    self.benchmark_keyswitch(keyswitch.resolve(), keyswitch_checksum)
                 self.profiles()
                 if self.args.defer_analysis:
                     self.report['analysis'] = 'DEFERRED_TO_LOCAL'
@@ -451,7 +497,7 @@ def archive(output):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--mode', choices=('plan', 'offline', 'gpu'), default='plan')
-    cli.add_argument('--target', choices=GPU_TARGETS, default='rtx-5090',
+    cli.add_argument('--target', choices=GPU_TARGETS, default='rtx-4080-super',
                      help='Expected GPU model and matching CUDA compile architecture')
     cli.add_argument('--cuda-root', type=Path, default=Path('/usr/local/cuda'))
     cli.add_argument('--openfhe-prefix', type=Path, default=ROOT / 'build/openfhe-compat/install')
@@ -460,6 +506,8 @@ def main(argv=None):
                      help='Directory containing CPU-prepared conversion arrays and their manifest')
     cli.add_argument('--rotation-fixture', type=Path,
                      help='Locally prepared ciphertexts, rotation evaluation keys and OpenFHE references')
+    cli.add_argument('--keyswitch-fixture', type=Path,
+                     help='Locally prepared ciphertexts, key-switch evaluation key and OpenFHE references')
     cli.add_argument('--extended-probes', action='store_true',
                      help='Add 40-tower public-call repeats and an Nsight Systems SQLite export')
     cli.add_argument('--defer-analysis', action='store_true',
@@ -481,6 +529,8 @@ def main(argv=None):
         cli.error('Prepared vectors and references are used by the GPU batch, not offline compilation')
     if args.rotation_fixture is not None and args.mode == 'offline':
         cli.error('--rotation-fixture requires a GPU batch or its plan')
+    if args.keyswitch_fixture is not None and args.mode == 'offline':
+        cli.error('--keyswitch-fixture requires a GPU batch or its plan')
     if args.extended_probes and args.mode == 'offline':
         cli.error('--extended-probes requires a GPU batch or its plan')
     if args.defer_analysis and args.mode == 'offline':
@@ -495,6 +545,8 @@ def main(argv=None):
                 gpu_session.validate_prepared_inputs(gpu_session.parser().parse_args(plan['collector_arguments']))
             if args.rotation_fixture is not None:
                 plan['rotation_fixture_sha256'] = rotation_fixture_digest(args.rotation_fixture)
+            if args.keyswitch_fixture is not None:
+                plan['keyswitch_fixture_sha256'] = fixture_digest(args.keyswitch_fixture, KEYSWITCH_FIXTURE_HEADER)
             print(json.dumps(plan, indent=2))
             return 0
         def interrupted(signum, frame):
