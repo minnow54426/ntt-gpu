@@ -91,6 +91,12 @@ the next page. Add a short `prerequisite` sentence and, when useful, a
 old links continue to work. The builder turns relative links into notebook
 pages or GitHub links to the exact source revision.
 
+The public path can also include a full Markdown article, such as
+[CUDA kernel design](cuda-kernel-design.md). Add its route, title and summary
+to `beginner-path.json` and omit `text` to reuse the canonical article.
+Set `section_nav: true` for its desktop section sidebar and phone Sections
+drawer. Shorter lessons can continue to supply their own `text`.
+
 Lead with the page's purpose and main result. Define unfamiliar terms before
 using abbreviations. Put commands beside their expected outcome; keep long
 source excerpts and historical evidence in labelled expandable sections:

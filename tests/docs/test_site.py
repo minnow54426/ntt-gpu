@@ -298,8 +298,18 @@ class WebsiteExportTests(unittest.TestCase):
             home = (destination / "index.html").read_text()
             self.assertIn("/docs/journal", home)
             self.assertNotIn("journal.html", home)
-            for route in routes[:-1]:
-                self.assertIn('data-visual-svg', (destination / route).read_text())
+            for page in site.beginner_pages(site.read_catalog()):
+                if page.get('visual_demo'):
+                    self.assertIn('data-visual-svg', (destination / page['url']).read_text())
+            kernel = (destination / 'cuda-kernel-design.html').read_text()
+            self.assertEqual(kernel.count('<h1>'), 1)
+            self.assertIn('data-kernel-flow', kernel)
+            self.assertIn('id="site-section-nav"', kernel)
+            self.assertIn('aria-controls="site-section-nav"', kernel)
+            self.assertIn('1,048,608', kernel)
+            self.assertIn('eight kernel launches', kernel)
+            self.assertIn('src/cuda/ntt_kernels.cu#L101', kernel)
+            self.assertIn('include/ntt/transform_stage.hpp', kernel)
 
     def test_nested_pages_return_to_personal_website_and_refresh_is_managed(self):
         with tempfile.TemporaryDirectory() as temporary:

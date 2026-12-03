@@ -381,7 +381,8 @@ def section_outline(content):
 
 
 def shell(page, content, pages, revision, repository, toc="", legacy_head="", public_base_url="", *, beginner=False):
-    content, toc = (content, "") if beginner else section_outline(content)
+    content, toc = ((content, "") if beginner and not page.get("section_nav")
+                    else section_outline(content))
     current = page["url"]
     prefix = relative_url(current, "assets/").rstrip("/")
     home = relative_url(current, "index.html")
@@ -716,7 +717,11 @@ def build(*, beginner=False):
 
         for position, page in enumerate(pages + entries):
             if beginner:
-                body, _, _ = render_markdown(page["text"])
+                # A public deep dive can use the canonical Markdown article;
+                # shorter lessons keep their separately edited guide text.
+                text = page["text"] if "text" in page else (ROOT / page["source"]).read_text()
+                body, _, _ = render_markdown(text)
+                body = preserve_title_anchor(body)
                 body = rewrite_links(body, page["source"], page["url"], routes, repository, revision)
                 demo = visual_lesson(page["visual_demo"]) if page.get("visual_demo") else ""
                 following = pages[position + 1] if position + 1 < len(pages) else None

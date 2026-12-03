@@ -128,6 +128,22 @@
       "visual_guide": "memory"
     },
     {
+      "source": "docs/cuda-kernel-design.md",
+      "url": "cuda-kernel-design.html",
+      "title": "CUDA kernel design",
+      "group": "CUDA runtime",
+      "summary": "Read the actual NTT, pointwise, basis-conversion and Hybrid kernel design, with source links.",
+      "takeaways": [
+        "The 65,536-point NTT runs 16 stages in two shared-memory passes: columns, then rows. Each block owns 256 values.",
+        "The default butterfly merges negacyclic polynomial remainders with one twiddle multiplication. The inverse reverses the passes and applies N inverse.",
+        "Follow memory sizes, thread addresses, synchronization and modular arithmetic into the exact code; separate derived traffic counts from measured speedups."
+      ],
+      "next_page": "paired-ntt-native-analysis.html",
+      "prerequisite": "Understand one butterfly, a prime tower and CPU versus GPU memory.",
+      "before_page": "ntt-65536-work-distribution.html",
+      "visual_guide": "memory"
+    },
+    {
       "source": "docs/openfhe-representation-contract.md",
       "url": "openfhe-representation-contract.html",
       "title": "OpenFHE representation",
