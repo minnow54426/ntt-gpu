@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "ntt/cuda_ntt.hpp"
+#include "ntt/cuda_plan_tables.hpp"
 #include "ntt/cuda_validation.hpp"
 #include "ntt/transform_stage.hpp"
 #include "ntt/mod_arith.hpp"
@@ -343,26 +344,16 @@ CudaNttTransform::CudaNttTransform(uint64_t transform_length,
       detail::validate_parameters(transform_length, moduli, primitive_roots);
   impl.transform_length = transform_length;
   impl.limb_count = moduli.size();
-  impl.moduli = moduli;
   impl.contiguous_tile_length = std::min<uint64_t>(kPassSplitWidth, transform_length);
   impl.strided_group_length = transform_length / kPassSplitWidth;
-  // Tables from the reference arithmetic; NegacyclicNtt's constructor
-  // validates every wheel/root (throws) before any allocation happens.
-  std::vector<uint64_t> twiddle_powers;
-  std::vector<uint64_t> inverse_twiddle_powers;
-  std::vector<uint64_t> inverse_transform_lengths;
-  twiddle_powers.reserve(shape.twiddles);
-  inverse_twiddle_powers.reserve(shape.twiddles);
+  detail::NttPlanTables host_tables(transform_length, impl.limb_count);
   for (uint64_t limb_index = 0; limb_index < impl.limb_count; ++limb_index) {
     const uint64_t modulus = moduli[limb_index];
     const uint64_t primitive_root = primitive_roots[limb_index];
     impl.cpu_references.emplace_back(transform_length, modulus, primitive_root);
-    const auto forward_table = transform_twiddles(transform_length, primitive_root, modulus);
-    const auto inverse_table = transform_twiddles(transform_length, inv_mod(primitive_root, modulus), modulus);
-    twiddle_powers.insert(twiddle_powers.end(), forward_table.begin(), forward_table.end());
-    inverse_twiddle_powers.insert(inverse_twiddle_powers.end(), inverse_table.begin(), inverse_table.end());
-    inverse_transform_lengths.push_back(inv_mod(transform_length, modulus));
+    host_tables.set_tower(limb_index, modulus, primitive_root);
   }
+  impl.moduli = std::move(host_tables.moduli);
   const size_t value_count = shape.values;
   const size_t twiddle_count = shape.twiddles;
   CHECK_CUDA(cudaGetDevice(&impl.device));
@@ -373,12 +364,12 @@ CudaNttTransform::CudaNttTransform(uint64_t transform_length,
   impl.device_inverse_twiddle_powers = impl.setup.allocate(twiddle_count);
   impl.device_moduli = impl.setup.allocate(impl.limb_count);
   impl.device_inverse_transform_lengths = impl.setup.allocate(impl.limb_count);
-  impl.setup.upload(impl.device_twiddle_powers, twiddle_powers.data(), twiddle_count);
+  impl.setup.upload(impl.device_twiddle_powers, host_tables.forward_twiddles.data(), twiddle_count);
   impl.setup.upload(impl.device_inverse_twiddle_powers,
-                    inverse_twiddle_powers.data(), twiddle_count);
-  impl.setup.upload(impl.device_moduli, moduli.data(), impl.limb_count);
+                    host_tables.inverse_twiddles.data(), twiddle_count);
+  impl.setup.upload(impl.device_moduli, impl.moduli.data(), impl.limb_count);
   impl.setup.upload(impl.device_inverse_transform_lengths,
-                    inverse_transform_lengths.data(), impl.limb_count);
+                    host_tables.inverse_lengths.data(), impl.limb_count);
   impl.contiguous_tile_block_count =
       static_cast<uint32_t>(std::max<uint64_t>(1, transform_length / kPassSplitWidth));
   impl.elementwise_block_count =

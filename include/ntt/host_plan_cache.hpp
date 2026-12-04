@@ -13,7 +13,21 @@
 #include <variant>
 
 namespace ntt::experimental {
-using HostPlanKey = std::variant<proposal::NttPlanKey, proposal::ConversionPlanKey>;
+// The resident host NTT payload consists entirely of canonical integers.
+// CUDA devices and sessions own the separate, uploaded copies.
+struct ResidentNttHostKey {
+  uint64_t dimension;
+  std::vector<proposal::Tower> ordered_towers;
+  proposal::TableConvention convention;
+  bool operator==(const ResidentNttHostKey &) const = default;
+};
+using HostPlanKey = std::variant<proposal::NttPlanKey, proposal::ConversionPlanKey,
+                                 ResidentNttHostKey>;
+
+inline bool valid_ntt_table_convention(proposal::TableConvention convention) {
+  return convention == proposal::TableConvention::NaturalPsiPowersInclusive ||
+         convention == proposal::TableConvention::OpenFheBitReversed;
+}
 
 inline void validate_host_plan_key(const HostPlanKey &key) {
   std::visit([](const auto &k) {
@@ -22,10 +36,12 @@ inline void validate_host_plan_key(const HostPlanKey &key) {
       proposal::validate(k.device);
       proposal::require(k.encoding == proposal::Encoding::CanonicalU64 &&
                             k.arithmetic_revision != 0 &&
-                            (k.tables == proposal::TableConvention::NaturalPsiPowersInclusive ||
-                             k.tables == proposal::TableConvention::OpenFheBitReversed),
+                            valid_ntt_table_convention(k.tables),
                         "invalid host NTT table convention or revision");
       (void)proposal::Parameters::create(k.n, k.ordered_towers, {}, 1);
+    } else if constexpr (std::is_same_v<K, ResidentNttHostKey>) {
+      proposal::require(valid_ntt_table_convention(k.convention), "invalid resident NTT table convention");
+      (void)proposal::Parameters::create(k.dimension, k.ordered_towers, {}, 1);
     } else {
       proposal::validate(k);
     }
@@ -35,6 +51,9 @@ inline void validate_host_plan_key(const HostPlanKey &key) {
 class HostPlanCache {
 public:
   enum class Status { Pending, Ready, Failed };
+  struct CapacityError : proposal::ContractError {
+    using proposal::ContractError::ContractError;
+  };
   struct Stats {
     size_t budget_bytes, allocated_bytes, pinned_bytes, entries, pending;
   };
@@ -218,14 +237,15 @@ public:
       ++entry->leases;
       return {Lease(state_, entry), std::nullopt};
     }
-    proposal::require(reserved_bytes <= state_->budget, "host plan cache budget exhausted");
+    if (reserved_bytes > state_->budget)
+      throw CapacityError("host plan cache budget exhausted");
     size_t eligible_bytes = 0, eligible_entries = 0;
     for (const auto &entry : state_->lru) if (state_->eligible(*entry)) {
       eligible_bytes += entry->charge; ++eligible_entries;
     }
-    proposal::require(state_->allocated - eligible_bytes <= state_->budget - reserved_bytes &&
-                          state_->lru.size() - eligible_entries < state_->max_entries,
-                      "host plan cache busy or budget exhausted");
+    if (state_->allocated - eligible_bytes > state_->budget - reserved_bytes ||
+        state_->lru.size() - eligible_entries >= state_->max_entries)
+      throw CapacityError("host plan cache busy or budget exhausted");
     // Allocate metadata before eviction; splicing the prepared list node is
     // nonthrowing. Reserve table credits before returning the sole builder.
     std::list<std::shared_ptr<Entry>> node;

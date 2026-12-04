@@ -1,6 +1,8 @@
 #include "ntt/host_plan_cache.hpp"
 #include "ntt/resident_conversion.hpp"
+#include "ntt/resident_ntt_tables.hpp"
 #include <atomic>
+#include <future>
 #include <iostream>
 #include <latch>
 #include <thread>
@@ -313,12 +315,113 @@ void real_conversion_table() {
     check(ntt::resident::detail::resident_basis_value(input.data(), 8, i, 2, 1,
               reuse.lease.values().data()) == expected[i], "cached packed table changed conversion residues");
 }
+
+using ntt::cuda::detail::ResidentNttHostTables;
+PolynomialLayout resident_coefficients(ParameterHandle context) {
+  auto towers = q_prefix(*context, 2);
+  return {std::move(context), 2, std::move(towers), Domain::Coefficient, Order::Natural};
+}
+
+void resident_ntt_cache_reuse() {
+  const auto polynomial = resident_coefficients(parameters());
+  constexpr size_t table_bytes = 2 * (2 * 9 + 2) * sizeof(uint64_t);
+  HostPlanCache cache(table_bytes);
+  constexpr size_t workers = 8;
+  std::latch start(1);
+  std::vector<std::future<ResidentNttHostTables>> readers;
+  for (size_t i = 0; i < workers; ++i)
+    readers.push_back(std::async(std::launch::async, [&] {
+      start.wait();
+      return ResidentNttHostTables(cache, resident_coefficients(parameters(1, 241)));
+    }));
+  start.count_down();
+  const ResidentNttHostTables first(cache, polynomial);
+  const auto views = first.upload_views();
+  ntt::cuda::detail::NttPlanTables expected(8, 2);
+  for (size_t i = 0; i < polynomial.towers.size(); ++i) {
+    const auto tower = polynomial.parameters->tower(polynomial.towers[i]);
+    expected.set_tower(i, tower.q, tower.psi);
+  }
+  const auto expected_views = expected.upload_views();
+  for (size_t i = 0; i < views.size(); ++i)
+    check(std::ranges::equal(views[i], expected_views[i]), "cached upload differs from direct tables");
+  for (auto &reader : readers) {
+    const auto borrowed = reader.get();
+    check(borrowed.upload_views()[0].data() == views[0].data(), "equivalent sessions did not share host tables");
+  }
+  check(cache.stats().entries == 1 && cache.stats().pinned_bytes == table_bytes,
+        "concurrent sessions did not retain exactly one cached payload");
+
+  auto reordered = polynomial;
+  std::reverse(reordered.towers.begin(), reordered.towers.end());
+  const auto private_tables = ResidentNttHostTables(cache, reordered);
+  check(private_tables.upload_views()[2].front() == views[2].back() &&
+            cache.stats().entries == 1, "pinned cache did not fall back to correctly ordered private tables");
+  auto different_towers = polynomial.parameters->q();
+  different_towers[0].psi = ntt::inv_mod(different_towers[0].psi, different_towers[0].q);
+  auto different_root = resident_coefficients(Parameters::create(8, different_towers, {}, 2));
+  const auto root_tables = ResidentNttHostTables(cache, different_root);
+  check(!std::ranges::equal(root_tables.upload_views()[0], views[0]),
+        "cache aliased different roots for the same modulus");
+  HostPlanCache disabled(0);
+  const auto uncached = ResidentNttHostTables(disabled, polynomial);
+  check(std::ranges::equal(uncached.upload_views()[0], views[0]) &&
+            disabled.stats().entries == 0, "oversized table did not use private storage");
+}
+
+void resident_ntt_setup_lifetime() {
+  struct MockSetup {
+    ResidentNttHostTables host;
+    std::shared_ptr<MockSetup> setup_lease;
+    bool drain_succeeds;
+    size_t drain_calls = 0;
+    bool quiesce() noexcept { ++drain_calls; return drain_succeeds; }
+  };
+  const auto polynomial = resident_coefficients(parameters());
+  HostPlanCache cache(1024);
+  for (bool drain_succeeds : {true, false}) {
+    auto owner = std::make_shared<MockSetup>(
+        MockSetup{ResidentNttHostTables(cache, polynomial), {}, drain_succeeds});
+    const auto original = owner->host.upload_views()[0];
+    bool pinned_during_upload = false;
+    rejects([&] {
+      ntt::cuda::detail::initialize_resident_ntt_upload(owner, [&] {
+        pinned_during_upload = cache.trim() == 0;
+        throw std::runtime_error("simulated upload failure");
+      });
+    }, "setup failed to propagate an upload failure");
+    check(pinned_during_upload && owner->drain_calls == 1,
+          "failed setup did not pin the host data or attempt to drain");
+    if (drain_succeeds) {
+      check(!owner->setup_lease && cache.trim() > 0, "drained failure retained cached storage");
+    } else {
+      std::weak_ptr<MockSetup> retained = owner;
+      owner.reset();
+      check(!retained.expired() && cache.trim() == 0, "undrained failure released upload data");
+      auto pending = retained.lock();
+      const auto reused = ResidentNttHostTables(cache, polynomial);
+      check(original.data() == reused.upload_views()[0].data(),
+            "upload failure invalidated a CPU table shared by another session");
+      // Clean up the mock only after simulating proof that DMA has ended.
+      pending->host = {};
+      pending->setup_lease.reset();
+    }
+  }
+  auto owner = std::make_shared<MockSetup>(
+      MockSetup{ResidentNttHostTables(cache, polynomial), {}, true});
+  ntt::cuda::detail::initialize_resident_ntt_upload(owner, [&] {
+    check(cache.trim() == 0, "successful setup released host data during upload");
+  });
+  check(!owner->setup_lease && !owner->drain_calls && cache.trim() > 0,
+        "successful synchronization did not release its cache lease");
+}
 } // namespace
 int main() {
   try {
     pending_and_leases(); concurrent_single_flight(); semantic_keys();
     lru_and_atomic_admission(); capacity_failure_and_close(); close_publication_race();
     concurrent_budget_pressure(); real_conversion_table();
+    resident_ntt_cache_reuse(); resident_ntt_setup_lifetime();
     std::cout << "HOST PLAN CACHE PASS: " << checks.load()
               << " checks; CPU tables only, no CUDA upload or GPU execution\n";
     return 0;

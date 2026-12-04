@@ -1,5 +1,6 @@
 #pragma once
 
+#include <span>
 #include <vector>
 
 #include "ntt/dev_core.hpp"
@@ -16,9 +17,9 @@ inline constexpr const char *kTransformSchedule =
 
 // Retain the N+1 stride for both builds. The group-twiddle schedule uses
 // T[m+g] = psi^bit_reverse(m+g, log2(N)); the inverse table uses psi^-1.
-inline std::vector<uint64_t> transform_twiddles(uint64_t n, uint64_t root,
-                                                uint64_t modulus) {
-  std::vector<uint64_t> table(n + 1);
+inline void fill_transform_twiddles(std::span<uint64_t> table, uint64_t root,
+                                    uint64_t modulus) {
+  const auto n = table.size() - 1;
   const auto width = log2_of_pow2(n);
   uint64_t power = 1;
   for (uint64_t exponent = 0; exponent < n; ++exponent) {
@@ -26,6 +27,12 @@ inline std::vector<uint64_t> transform_twiddles(uint64_t n, uint64_t root,
     power = mul_mod(power, root, modulus);
   }
   table[n] = power;
+}
+
+inline std::vector<uint64_t> transform_twiddles(uint64_t n, uint64_t root,
+                                               uint64_t modulus) {
+  std::vector<uint64_t> table(n + 1);
+  fill_transform_twiddles(table, root, modulus);
   return table;
 }
 

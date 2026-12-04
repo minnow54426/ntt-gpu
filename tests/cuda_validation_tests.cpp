@@ -1,4 +1,4 @@
-#include "ntt/cuda_validation.hpp"
+#include "ntt/cuda_plan_tables.hpp"
 #include <iostream>
 #include <vector>
 #ifdef NTT_TEST_CUDA_CONSTRUCTION
@@ -20,8 +20,47 @@ template <class F> void rejects(F f) {
   }
   throw std::runtime_error("invalid CUDA parameters accepted");
 }
+void check_packed_tables() {
+  using namespace ntt;
+  using namespace ntt::cuda::detail;
+  for (const uint64_t dimension : {2, 4096, 65536}) {
+    auto moduli = find_primes(dimension, 2, 30);
+    moduli.push_back(find_primes(dimension, 1, 60).front());
+    std::vector<uint64_t> roots;
+    for (const auto modulus : moduli)
+      roots.push_back(find_psi(modulus, dimension));
+    // Exercise a nonascending order and, for one tower, a different valid root.
+    std::swap(moduli[0], moduli[2]);
+    std::swap(roots[0], roots[2]);
+    roots[1] = inv_mod(roots[1], moduli[1]);
+    const auto shape = validate_parameters(dimension, moduli, roots);
+    NttPlanTables tables(dimension, moduli.size());
+    for (size_t tower = 0; tower < moduli.size(); ++tower)
+      tables.set_tower(tower, moduli[tower], roots[tower]);
+
+    const auto [forward, inverse, packed_moduli, inverse_lengths] = tables.upload_views();
+    check(forward.size() == shape.twiddles && inverse.size() == shape.twiddles);
+    check(packed_moduli.size() == moduli.size() && inverse_lengths.size() == moduli.size());
+    for (size_t tower = 0; tower < moduli.size(); ++tower) {
+      const auto modulus = moduli[tower];
+      const auto root = roots[tower];
+      const auto offset = tower * (dimension + 1);
+      check(packed_moduli[tower] == modulus);
+      check(mul_mod(inverse_lengths[tower], dimension, modulus) == 1);
+      for (const uint64_t exponent : {uint64_t{0}, uint64_t{1}, dimension / 2, dimension - 1}) {
+        const auto index = offset +
+            (kUseLegacyButterfly ? exponent : bit_reverse(exponent, log2_of_pow2(dimension)));
+        check(forward[index] == pow_mod(root, exponent, modulus));
+        check(inverse[index] == pow_mod(root, (2 * dimension - exponent) % (2 * dimension), modulus));
+      }
+      check(forward[offset + dimension] == modulus - 1);
+      check(inverse[offset + dimension] == modulus - 1);
+    }
+  }
+}
 void run() {
   using namespace ntt::cuda::detail;
+  check_packed_tables();
   const auto q = ntt::find_primes(65536, 3, 60);
   std::vector<uint64_t> roots;
   for (auto modulus : q)

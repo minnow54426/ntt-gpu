@@ -3,10 +3,15 @@
 // Boundary uploads/downloads use owned host staging.
 #include <array>
 #include "ntt/resident_conversion.hpp"
+#include "ntt/resident_ntt_tables.hpp"
 namespace ntt::cuda {
 namespace resident_impl {
 using namespace ::ntt::proposal;
 namespace transport = ::ntt::resident::detail;
+experimental::HostPlanCache &host_ntt_plan_cache() {
+  static experimental::HostPlanCache cache;
+  return cache;
+}
 struct Plan {
   uint64_t transform_length, limb_count, contiguous_tile_length, strided_group_length;
   uint32_t threads_per_block = kThreadsPerBlock;
@@ -62,44 +67,28 @@ struct Context : std::enable_shared_from_this<Context> {
   int device;
   cudaStream_t stream = nullptr;
   std::array<uint64_t *, 4> tables{};
-  std::array<std::vector<uint64_t>, 4> host;
+  detail::ResidentNttHostTables host;
   std::shared_ptr<Context> setup_lease;
   bool cleanup_failed = false;
-  explicit Context(PolynomialLayout p, int ordinal) : base(std::move(p)), device(ordinal) {
-    const auto n = base.parameters->n();
-    host[0].reserve(checked_product(base.towers.size(), n + 1));
-    host[1].reserve(host[0].capacity());
-    host[2].reserve(base.towers.size()); host[3].reserve(base.towers.size());
-    for (auto ref : base.towers) {
-      const auto t = base.parameters->tower(ref);
-      const auto forward_table = transform_twiddles(n, t.psi, t.q);
-      const auto inverse_table = transform_twiddles(n, inv_mod(t.psi, t.q), t.q);
-      host[0].insert(host[0].end(), forward_table.begin(), forward_table.end());
-      host[1].insert(host[1].end(), inverse_table.begin(), inverse_table.end());
-      host[2].push_back(t.q); host[3].push_back(inv_mod(n, t.q));
-    }
-  }
+  explicit Context(PolynomialLayout p, int ordinal)
+      : base(std::move(p)), device(ordinal), host(host_ntt_plan_cache(), base) {}
   bool quiesce() noexcept {
     if (!stream) return true;
     try { DeviceGuard guard(device); return cudaStreamSynchronize(stream) == cudaSuccess; }
     catch (...) { return false; }
   }
   void initialize() {
-    setup_lease = shared_from_this();
-    try {
+    detail::initialize_resident_ntt_upload(shared_from_this(), [&] {
       DeviceGuard guard(device);
       CHECK_CUDA(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+      const auto upload = host.upload_views();
       for (size_t i = 0; i < tables.size(); ++i)
-        CHECK_CUDA(cudaMalloc(reinterpret_cast<void **>(&tables[i]), host[i].size() * sizeof(uint64_t)));
+        CHECK_CUDA(cudaMalloc(reinterpret_cast<void **>(&tables[i]), upload[i].size_bytes()));
       for (size_t i = 0; i < tables.size(); ++i)
-        CHECK_CUDA(cudaMemcpyAsync(tables[i], host[i].data(), host[i].size() * sizeof(uint64_t), cudaMemcpyHostToDevice, stream));
+        CHECK_CUDA(cudaMemcpyAsync(tables[i], upload[i].data(), upload[i].size_bytes(),
+                                   cudaMemcpyHostToDevice, stream));
       CHECK_CUDA(cudaStreamSynchronize(stream));
-      for (auto &values : host) std::vector<uint64_t>().swap(values);
-      setup_lease.reset();
-    } catch (...) {
-      if (quiesce()) setup_lease.reset(); // Otherwise retain tables AND setup host storage.
-      throw;
-    }
+    });
   }
   void healthy() const {
     if (cleanup_failed) throw std::runtime_error("resident CUDA cleanup failed");

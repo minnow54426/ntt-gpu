@@ -219,8 +219,14 @@ exact cross-stream waits, event-generation handling and race tests pass.
 December 1 offline preparation adds a
 [host-table cache coordinator](device-backend-contract.md#offline-host-table-cache)
 with one pending construction per semantic key, immutable snapshots, leases,
-LRU eviction and atomic payload-budget changes. It is a separate CPU component;
-the resident CUDA runtime does not use it. Device uploads, event/resource
+LRU eviction and atomic payload-budget changes.
+
+December 4 extracted the [host NTT table layout](../include/ntt/cuda_plan_tables.hpp)
+shared by the synchronous wrapper and resident CUDA session. Both now fill
+the final tower-major buffers directly. This provides one table producer
+for cache integration. Resident setup now reuses host payloads across sessions
+and pins each payload until its uploads finish or drain. Each session still
+allocates and uploads its own device tables. Device reuse, event-based
 retirement, separate device/staging admission and B07 production acceptance
 remain open. D11/P2 and the phase counter do not advance.
 

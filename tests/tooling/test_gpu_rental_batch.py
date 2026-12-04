@@ -132,7 +132,7 @@ class BatchTests(unittest.TestCase):
     def test_prepared_batch_validates_inputs_before_device_access(self):
         with tempfile.TemporaryDirectory() as temporary:
             args = options(Path(temporary), target='rtx-4080-super')
-            prepared = Path(temporary) / 'prepared'
+            prepared = Path(temporary).resolve() / 'prepared'
             prepared.mkdir()
             args.prepared_vectors = args.conversion_references = prepared
             vector_hashes, reference_hashes = {}, {}
@@ -282,7 +282,7 @@ class BatchTests(unittest.TestCase):
         for matches in (True, False):
             with self.subTest(matches=matches), tempfile.TemporaryDirectory() as temporary:
                 args = options(Path(temporary))
-                args.conversion_references = Path(temporary) / 'prepared'
+                args.conversion_references = Path(temporary).resolve() / 'prepared'
                 args.conversion_references.mkdir()
                 reference = args.conversion_references / Path(vector_name(65536, 3, 60)).with_suffix('.conversion')
                 reference.write_bytes(b'fixture reference')
@@ -385,7 +385,7 @@ class BatchTests(unittest.TestCase):
 
     def test_archive_siblings_must_also_be_ignored_inside_the_checkout(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             subprocess.run(['git', 'init', '--quiet', root], check=True)
             (root / '.gitignore').write_text('records/\nbuild/\n')
             with patch.object(batch, 'ROOT', root), self.assertRaisesRegex(ValueError, 'ignored'):

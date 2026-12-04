@@ -94,6 +94,10 @@ The batch records two warmups and ten CUDA wall-time samples at each of
 five and three active Q towers, at N=65,536. The timer includes the
 adapter's validation, packing, session setup, key and input uploads, the
 Hybrid calculation, and result import. Each sample opens a new session.
+With the resident host table cache enabled, warmups can populate the CPU
+twiddle tables for later samples. Each measured call still allocates and
+uploads its device tables and key. Use the source revision to distinguish
+these measurements from earlier builds that pack host tables every time.
 Cloning the input and checking exact ciphertext equality are outside
 the timer. Raw samples and median latency describe the current full call.
 Persistent-key warm timing remains a separate measurement.

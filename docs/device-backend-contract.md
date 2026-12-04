@@ -303,11 +303,26 @@ reduction changes neither the budget nor eligible entries. `trim()` reports the
 capacity bytes actually deallocated, not estimated table size or operating-system
 RSS. Metadata and caller-owned construction scratch are outside this payload budget.
 
-The [host tests](../tests/host_plan_cache_tests.cpp) exercise concurrent lookup,
-budget pressure, close/publication races, private snapshots and real packed
-conversion tables. This is B07 preparation. It is not a CUDA table cache or
-an implementation of the proposed `Backend`; device upload events, device/staging
-budgets and failed-context retirement still need integration and native evidence.
+Both CUDA entry points use the same
+[host NTT table packer](../include/ntt/cuda_plan_tables.hpp). For each tower,
+the forward and inverse tables occupy consecutive `N + 1` entries in
+their respective buffers. The moduli and inverse lengths follow the same
+tower order.
+
+The [resident CUDA setup](../include/ntt/resident_ntt_tables.hpp) leases this
+immutable host payload from a process-wide cache. Its key contains the ring
+dimension, ordered moduli and roots, and table convention. It can share
+CPU tables across devices or sessions because each session still allocates its
+own device buffers and uploads the tables. When the cache is full or a pending
+builder exceeds the 30-second wait, setup packs a private host payload under
+the existing per-session admission checks.
+
+The setup owner retains its lease until the stream synchronizes. A failed
+upload releases it only after a successful drain. An undrained setup pins both
+its device buffers and the source table. The
+[host tests](../tests/host_plan_cache_tests.cpp) exercise concurrent lookup,
+cache pressure, exact packing and simulated upload failure. Device table reuse,
+event-based retirement and native validation remain open.
 
 ## 7. Budget the Hybrid lifetimes
 
