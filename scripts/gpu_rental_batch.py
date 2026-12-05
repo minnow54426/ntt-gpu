@@ -354,6 +354,13 @@ class Batch:
                 if profiler == 'nsys':
                     command = ['nsys', 'profile', '--trace=cuda,nvtx', '--sample=none', '--cpuctxsw=none',
                                '--output', self.output / name]
+                elif scope == 'ntt':
+                    command = ['ncu', '--nvtx', '--nvtx-include', 'ntt-gpu@ntt.sample/',
+                               '--kernel-name-base', 'function', '--kernel-name',
+                               'regex:.*forward_strided_group_kernel.*',
+                               '--section', 'LaunchStats', '--section', 'Occupancy',
+                               '--section', 'MemoryWorkloadAnalysis_Tables',
+                               '--launch-count', '2', '--export', self.output / name]
                 else:
                     command = ['ncu', '--nvtx', '--nvtx-include', 'ntt-gpu@ntt.sample/',
                                '--set', 'basic', '--launch-count', '8', '--export', self.output / name]

@@ -230,6 +230,11 @@ allocates and uploads its own device tables. Device reuse, event-based
 retirement, separate device/staging admission and B07 production acceptance
 remain open. D11/P2 and the phase counter do not advance.
 
+December 5 adds a [CPU device-ownership prototype](device-backend-contract.md#device-ntt-ownership-prototype).
+It tests concurrent admission, upload readiness, failed-drain retention and
+separate staging/device credits. The resident CUDA runtime still owns its
+device tables individually.
+
 A plan contains reusable tables for an operation. Identify it with every
 parameter that affects its values. Allow only one pending upload per plan,
 and make later readers wait until it is ready. Keep it alive while callers

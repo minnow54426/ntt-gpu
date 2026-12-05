@@ -1,4 +1,6 @@
 #include "ntt/backend_api.hpp"
+#include "ntt/device_ntt_registry.hpp"
+#include <future>
 #include <iostream>
 #include <type_traits>
 
@@ -27,6 +29,74 @@ const std::vector<Tower> Q = {{1152921504606584833ULL, 18043022392882ULL},
 const std::vector<Tower> P = {{1152921504598720513ULL, 800790938143ULL},
                               {1152921504597016577ULL, 17749908910371ULL},
                               {1152921504595968001ULL, 11469071954203ULL}};
+void device_table_ownership() {
+  constexpr Device device{0, 41};
+  const NttPlanKey key{device, 8, {{17, 3}}, Encoding::CanonicalU64,
+                       TableConvention::OpenFheBitReversed, 1};
+  constexpr size_t bytes = 20 * sizeof(uint64_t);
+  DeviceNttRegistry registry(device, 2 * bytes, bytes);
+  std::promise<void> start;
+  const auto barrier = start.get_future().share();
+  std::vector<std::future<DeviceNttRegistry::Admission>> clients;
+  for (size_t i = 0; i < 8; ++i)
+    clients.push_back(std::async(std::launch::async, [&] {
+      barrier.wait();
+      return registry.acquire(key);
+    }));
+  start.set_value();
+  const auto first = clients.front().get();
+  size_t uploads = first.uploader;
+  for (size_t i = 1; i < clients.size(); ++i) {
+    const auto other = clients[i].get();
+    uploads += other.uploader;
+    check(first.generation == other.generation, "concurrent device plan generation differs");
+  }
+  check(uploads == 1 && registry.readiness(first.generation) == Outcome::Pending &&
+            registry.credits().device_bytes == bytes && registry.credits().staging_bytes == bytes,
+        "pending device plan must admit precisely one uploader");
+  auto changed = key;
+  changed.ordered_towers[0].psi = 6;
+  rejects([&] { registry.acquire(changed); }, "staging memory of pending upload was reused");
+  auto wrong = key;
+  ++wrong.device.session;
+  rejects([&] { registry.acquire(wrong); }, "wrong CUDA context generation shared tables");
+  rejects([&] { registry.pin_reader(first.generation); }, "pending table exposed to a kernel");
+  registry.finish_upload(first.generation, true);
+  check(registry.credits().staging_bytes == 0, "finished upload retained staging credit");
+  const auto second = registry.acquire(changed);
+  check(second.uploader && second.generation != first.generation, "changed root shared device plan");
+  registry.pin_reader(first.generation);
+  check(!registry.begin_retirement(first.generation), "live session lease retired");
+  for (size_t i = 0; i < clients.size(); ++i)
+    registry.release_lease(first.generation);
+  check(!registry.begin_retirement(first.generation), "queued device reader retired");
+  registry.finish_reader(first.generation);
+  check(registry.begin_retirement(first.generation) &&
+            registry.credits().device_bytes == 2 * bytes, "retirement released credits before device free");
+  rejects([&] { registry.acquire(key); }, "freeing a cached table admitted a racing reader");
+  registry.confirm_device_free(first.generation);
+  rejects([&] { registry.readiness(first.generation); }, "retired generation was readable");
+
+  registry.finish_upload(second.generation, false);
+  registry.release_lease(second.generation);
+  check(registry.readiness(second.generation) == Outcome::Failed &&
+            !registry.begin_retirement(second.generation) &&
+            registry.credits().staging_bytes == bytes, "undrained setup returned memory credits");
+  rejects([&] { registry.acquire(changed); }, "failed table returned to a later session");
+  registry.confirm_upload_drain(second.generation);
+  check(registry.begin_retirement(second.generation) &&
+            registry.credits().device_bytes == bytes && registry.credits().staging_bytes == 0,
+        "drain failed to release staging or prematurely credited the GPU table");
+  registry.confirm_device_free(second.generation);
+  const auto retry = registry.acquire(changed);
+  check(retry.uploader && retry.generation != second.generation, "retry reused a failed generation");
+  registry.finish_upload(retry.generation, true);
+  registry.release_lease(retry.generation);
+  check(registry.begin_retirement(retry.generation), "idle retry could not retire");
+  registry.confirm_device_free(retry.generation);
+  check(registry.credits().device_bytes == 0 && registry.credits().staging_bytes == 0,
+        "idle device registry leaked credits");
+}
 void run() {
   static_assert(std::is_abstract_v<Backend> && std::is_abstract_v<Completion>);
   auto q = Q;
@@ -278,6 +348,7 @@ void run() {
 int main() {
   try {
     run();
+    device_table_ownership();
     std::cout << "D9 metadata contract: " << checks
               << " checks passed (CPU only; no CUDA runtime)\n";
   } catch (const std::exception &e) {

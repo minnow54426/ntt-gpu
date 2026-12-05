@@ -324,6 +324,22 @@ its device buffers and the source table. The
 cache pressure, exact packing and simulated upload failure. Device table reuse,
 event-based retirement and native validation remain open.
 
+### Device NTT ownership prototype
+
+The [CPU registry](../include/ntt/device_ntt_registry.hpp) models one CUDA
+device and context generation. Sessions request the exact ordered table key.
+One caller owns the pending upload. Other callers receive leases on that
+generation and may submit work only after confirmed upload completion.
+Every queued reader holds a separate pin until completion is proven.
+
+Device and staging reservations have separate limits. A failed upload retains
+both until drain is confirmed. Drain returns the staging reservation.
+A table can begin retirement once uploads and readers are quiescent and
+all session leases are released. Device credits return only after the adapter
+confirms a successful free. The prototype counts payload bytes and tracks the
+decisions. The CUDA adapter still needs to supply events, release actual
+allocations and choose an eligible entry when the cache is full.
+
 ## 7. Budget the Hybrid lifetimes
 
 D8 defines the operation order; D9 specifies how long each buffer must

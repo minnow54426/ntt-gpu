@@ -62,6 +62,7 @@ endforeach()
 
 enable_testing()
 find_package(Threads REQUIRED)
+target_link_libraries(ntt_backend_contract_tests PRIVATE Threads::Threads)
 add_executable(ntt_host_plan_cache_tests tests/host_plan_cache_tests.cpp)
 target_include_directories(ntt_host_plan_cache_tests PRIVATE include)
 target_link_libraries(ntt_host_plan_cache_tests PRIVATE Threads::Threads)

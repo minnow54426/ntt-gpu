@@ -17,30 +17,34 @@ acceptance checks pass.
 Target OpenFHE 1.6.1 and N=65536. Use the [RTX 4080 SUPER](rtx-4080-super.md)
 as the primary target for development and native acceptance. Baseline
 benchmarks also span N=4096–65536 and 30/50/55/60-bit primes in `uint64_t`.
-Last reviewed: 2026-12-03 (Asia/Shanghai).
+Last reviewed: 2026-12-05 (Asia/Shanghai).
 
 ## Live tracker
 
 | Field | Current value |
 |---|---|
-| Working day | **D11** |
-| Active phase | **P2 — first RTX GPU baseline (Ada diagnostic passed)** |
-| Active task | Validate and tune on the RTX 4080 SUPER |
-| Next gate | P2: compare CUDA and OpenFHE answers on real hardware, then record the GPU and baseline measurements (D11–D15) |
-| Overall state | In progress; the temporary Ada GPU was tested, while primary-device and other required P2 checks remain unfinished |
+| Working day | **D14** |
+| Active phase | **P2 — first RTX GPU baseline** |
+| Active task | Collect hardware counters for the forward strided NTT pass |
+| Next gate | Verify numeric SM/L2/DRAM metrics and use them with the timing baseline to identify the first bottleneck |
+| Overall state | D11–D13 baseline checks passed on the RTX 4080 SUPER. D14 counters and the final P2 bottleneck decision remain open. |
 
 The [November 24 Ada analysis](paired-ntt-native-analysis.md#what-changed-in-the-november-24-ada-results)
 records native conversion replay, paired timings and scoped Nsight Systems
 captures. Group twiddles consistently improved NTT device-event timings.
 Public-call timing varied by workload, and the rental blocked performance
-counters. P2/D11 remains open.
+counters.
 
 The [December 1 RTX 4080 run](journal/2026-12-01.md#run-the-frozen-validation-batch-on-an-rtx-4080)
 used frozen source `cd3b2f2` from the November 29 handoff. Both schedules
 passed the expanded Hybrid fixture, including three prime settings, digit
 group sizes 1/2/3 and all five active levels. Timing and Nsight Systems
-records are available. The refreshed RTX 4080 SUPER build and hardware counters
-still need native validation.
+records are available.
+
+The [December 5 RTX 4080 SUPER run](journal/2026-12-05.md#run-the-refreshed-p2-batch-on-the-rtx-4080-super)
+validated frozen source `af28e38` on both schedules. Native builds, setup
+fault-injection, exact arrays, 56 sanitizer checks, timing and CUDA/NVTX
+traces are recorded. Nsight Compute returned `ERR_NVGPUCTRPERM`.
 
 The [host-table cache prototype](device-backend-contract.md#offline-host-table-cache)
 prepares B07's shared construction, leases and memory-admission rules on CPU.
@@ -63,7 +67,7 @@ a separate reference calculation used to check answers.
 |---|---:|---|---|
 | P0 — pre-plan correctness baseline | Before D1 | DONE | CPU oracle, schedule simulator, CUDA source, exact OpenFHE NTT gate |
 | P1 — contracts and architecture | D1–D10 | DONE | [Accepted ADR](architecture-decision.md), frozen operation graph and [implementation backlog](implementation-backlog.md) |
-| P2 — first RTX GPU baseline | D11–D15 | IN PROGRESS | Native Ada diagnostic passed; refreshed RTX 4080 SUPER validation, failure injection and full profiling pending |
+| P2 — first RTX GPU baseline | D11–D15 | IN PROGRESS | RTX 4080 SUPER correctness and timing baseline passed; hardware counters and bottleneck decision pending |
 | P3 — production GPU NTT | D16–D40 | NOT STARTED | Tuned, device-resident NTT dispatch |
 | P4 — exact base-conversion model | D41–D49 | NOT STARTED | OpenFHE-exact CPU Q↔QP oracle and fixtures |
 | P5 — GPU base conversion | D50–D61 | NOT STARTED | Exact and tuned ModUp/ModDown kernels |
@@ -162,15 +166,14 @@ sm_89/sm_120 compilation. The [November 19 batch](journal/2026-11-19.md#native-g
 then passed the new resident, Shoup and conversion checks on reported compute
 8.9. Both schedules passed their native gates and 40 sanitizer stages across
 the pair. All 48 paired measurement jobs, four resident repeat runs and a CUDA
-timeline were exported and verified locally. Primary-device acceptance, actual
-driver/context failure handling and hardware-counter profiling remain open.
+timeline were exported and verified locally. Driver/context-loss testing
+and hardware-counter profiling remained open after that run.
 
 The November 24 run exercised the resident ModUp/ModDown composition and
-the prepared OpenFHE reference replay on the RTX 4080 SUPER. Next, run new
-native checks and controlled timing comparisons on the available Ada card.
-Run the hardware gates for the refreshed source on an RTX 4080 SUPER. Use the
-[split collector](offline-test-tooling.md#collector-and-validation) for GPU-only
-measurements and collect the CPU baseline locally.
+the prepared OpenFHE reference replay on the RTX 4080 SUPER. The December 5
+run used the [split collector](offline-test-tooling.md#collector-and-validation)
+on the refreshed source and retained separate GPU-event and public-call samples.
+The next profiling run needs an instance that can return numeric counters.
 
 | Day | Work | Required output |
 |---:|---|---|
@@ -181,7 +184,8 @@ measurements and collect the CPU baseline locally.
 | D15 | Analyze and publish baseline | Raw samples, summary table, first bottleneck decision |
 
 [B01–B04](implementation-backlog.md#2-p2-establish-the-native-baseline) define
-the acceptance criteria. Native ownership/failure tests and exact arrays must
+the acceptance criteria. The [rental evidence checklist](next-gpu-rental.md#evidence-to-close-d11-through-d15)
+maps them to one session and the offline report. Native ownership/failure tests and exact arrays must
 pass before accepting timings. GPU-event timings and a timeline show how long work takes and when it runs.
 We still need counters showing how much memory is fetched, how the L2 cache
 and GPU memory are used, and how many warps can remain active (occupancy).
@@ -192,8 +196,8 @@ multiplication. Record 50-, 55-, and 59/60-bit OpenFHE-compatible primes.
 
 P2 exit gate:
 
-- [ ] `OpenFHE == CPU reference == CUDA` for every target size.
-- [ ] Kernel-only and transfer-inclusive timings are separated.
+- [x] `OpenFHE == CPU reference == CUDA` for every target size.
+- [x] Kernel-only and transfer-inclusive timings are separated.
 - [ ] Actual sectors/requested byte and L2/DRAM traffic are recorded for the
   strided pass.
 

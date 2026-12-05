@@ -135,9 +135,15 @@ The portable helper needs Python and Git. It verifies the complete inventory
 and hashes before checkout. Restore refuses an existing destination, and
 planning requires a clean checkout at the frozen source revision.
 
+Check the shell's Python and CMake before the paid run. The December 5
+AutoDL image needed its Miniconda Python on `PATH`. Its CMake 3.22 could
+detect CUDA 12.8 but could not configure CUDA C++20. A cached CMake 3.31.6
+wheel installed in an isolated Python environment built both schedules.
+
 ### TODO: verify AutoDL profiling access at the next rental
 
 - [x] Checked the November 24 AutoDL RTX 4080 SUPER instance.
+- [x] Checked the December 5 AutoDL RTX 4080 SUPER instance.
 
 That instance allowed a real CUDA/NVTX trace and blocked SM/L2/DRAM counters.
 Repeat these probes **before the long batch on each new instance**:
@@ -151,8 +157,8 @@ Repeat these probes **before the long batch on each new instance**:
 4. Save commands, logs, reports and permission errors. Record tracing and
    counters separately as confirmed, blocked or unverified.
 
-The checkbox records the November 24 attempts, including the blocked result.
-It does not confirm access on another machine or close the profiling gate.
+Both probes captured CUDA/NVTX activity and returned `ERR_NVGPUCTRPERM`
+for hardware counters. Repeat the check on each instance.
 Container root alone does not grant host counters; see
 [NVIDIA's permission guidance](https://developer.nvidia.com/nvidia-development-tools-solutions-err_nvgpuctrperm-permission-issue-performance-counters).
 Blocked counters do not prevent independent correctness, timing or working
@@ -172,7 +178,7 @@ The plan validates all inputs and prints `gpu_command_for_later`. It includes
 rotation timing, extended repeats and deferred local analysis. Set fresh,
 disjoint `--build-dir` and `--output-dir` paths as needed.
 
-After the profiling-access check below, run the planned command. The equivalent
+After the profiling-access check above, run the planned command. The equivalent
 full batch invocation from the clean checkout is:
 
 ```sh
@@ -183,6 +189,7 @@ python3 scripts/gpu_rental_batch.py --mode gpu \
   --prepared-vectors /path/to/rental-handoff/prepared \
   --conversion-references /path/to/rental-handoff/prepared \
   --rotation-fixture /path/to/rental-handoff/rotation-benchmark.bin \
+  --keyswitch-fixture /path/to/rental-handoff/keyswitch-benchmark.bin \
   --extended-probes --defer-analysis \
   --build-dir build/rental-next --output-dir bench-results-rental-next \
   --budget-minutes 120
@@ -326,3 +333,19 @@ fails. Export and verify the archive before ending billing.
 Choose the next optimization from the recorded operation costs. The
 [roadmap](openfhe-integration-plan.md) owns phase status; this procedure does
 not advance D11/P2.
+
+## Evidence to close D11 through D15
+
+| Gate | Evidence to keep |
+|---|---|
+| D11 / B01 | Card model, UUID, compute capability, driver and CUDA versions, host compiler, OpenFHE build identity, source revision and clocks |
+| D12 / B02 | Native sm_89 build and smoke, allocation/upload fault injection, cleanup and invalid-input checks. Record actual driver/context failures separately from pre-call injection. |
+| D13 / B03 | Exact CUDA, pinned OpenFHE and CPU reference comparisons at N=4,096, 8,192, 16,384, 32,768 and 65,536. Keep the 30/50/55/60-bit and up-to-40-tower matrix logs, including Compute Sanitizer outcomes for its selected scopes. |
+| D14 / B04 | Separate GPU-event and public-call samples, CUDA/NVTX timeline, and numeric counter evidence for the forward strided pass. Keep sectors per request, requested-byte accounting with the denominator identified, L2/DRAM traffic, occupancy and register data. |
+| D15 / B04 | Verify the archive locally, publish the baseline and identify the first bottleneck supported by the measurements. |
+
+The batch requests Nsight Compute memory tables, occupancy and launch
+statistics specifically for the forward strided kernel. Inspect the report
+for that kernel and numeric measurements before accepting it. If counters
+remain blocked, keep the exactness, sanitizer, timing and trace evidence
+and leave D14/B04 open. [NVIDIA Nsight Compute profiling guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/)

@@ -298,6 +298,11 @@ class BatchTests(unittest.TestCase):
                     current.profiles()
                 commands = {call.args[0]: call.args[1] for call in run.call_args_list}
                 self.assertNotIn(reference, commands['nsys-ntt'])
+                ntt_capture = commands['ncu-ntt']
+                self.assertEqual(ntt_capture[ntt_capture.index('--kernel-name') + 1],
+                                 'regex:.*forward_strided_group_kernel.*')
+                for section in ('LaunchStats', 'Occupancy', 'MemoryWorkloadAnalysis_Tables'):
+                    self.assertIn(section, ntt_capture)
                 if matches:
                     self.assertEqual(commands['nsys-conversion'][-1], reference)
                     self.assertEqual(commands['ncu-conversion'][-1], reference)
