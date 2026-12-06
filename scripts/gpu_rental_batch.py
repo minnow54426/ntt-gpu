@@ -112,6 +112,7 @@ def make_plan(args):
              'Both schedules: native exactness, 28 sanitizer commands and 32 measurement jobs each',
              'Resident repeat: legacy, group, group, legacy; 5 warmups and 50 samples']
     if args.extended_probes:
+        tasks.append('Both schedules: verify one device table upload across overlapping sessions')
         tasks.append('Ordered public-call repeats for 30/60-bit 40-tower workloads')
     if args.same_host_cpu:
         tasks.append('Same-host sequential OpenFHE versus CUDA: eight cells, two reversed passes, 48 measurement jobs')
@@ -260,6 +261,12 @@ class Batch:
             self.clock_log.close()
         if self.report.get('telemetry') == 'CAPTURED' and len((self.output / 'clocks.csv').read_text().splitlines()) < 2:
             self.report['telemetry'] = 'FAILED: no telemetry samples'
+
+    def check_device_table_reuse(self):
+        for schedule in dict.fromkeys(ORDER):
+            binary = self.build / schedule / 'ntt_resident_cuda_tests'
+            self.run(f'device-table-reuse-{schedule}', [binary, '--table-reuse'],
+                     optional=True, limit=60)
 
     def repeat(self, scope='chain', towers=3, bits=60):
         optional = scope == 'gpu-public'
@@ -413,6 +420,8 @@ class Batch:
                 raise RuntimeError('Paired collector failed; subsequent GPU work skipped')
             if self.args.mode == 'gpu':
                 self.report['gpu_execution'] = 'EXACT_TESTS_AND_SANITIZERS_PASS'
+                if self.args.extended_probes:
+                    self.check_device_table_reuse()
                 self.repeat()
                 if self.args.extended_probes:
                     for bits in PUBLIC_REPEAT_BITS:

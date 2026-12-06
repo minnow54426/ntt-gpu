@@ -415,6 +415,133 @@ void resident_ntt_setup_lifetime() {
   check(!owner->setup_lease && !owner->drain_calls && cache.trim() > 0,
         "successful synchronization did not release its cache lease");
 }
+
+void resident_device_table_owner() {
+  struct MockRuntime {
+    struct State {
+      std::array<uint64_t *, 4> allocated{}, released{};
+      std::array<std::span<const uint64_t>, 4> pending{};
+      size_t calls = 0, allocations = 0, uploads = 0, releases = 0;
+      size_t fail_at = 0;
+      bool fail_release = false;
+    };
+    State &state;
+    void advance() {
+      if (++state.calls == state.fail_at) throw std::runtime_error("mock setup failure");
+    }
+    uint64_t *allocate(size_t bytes) {
+      advance();
+      auto *address = new uint64_t[bytes / sizeof(uint64_t)];
+      state.allocated[state.allocations++] = address;
+      return address;
+    }
+    void upload(uint64_t *address, std::span<const uint64_t> source) {
+      check(address == state.allocated[state.uploads], "table upload order changed");
+      state.pending[state.uploads++] = source;
+      advance(); // A failed runtime call may have enqueued the copy.
+    }
+    void synchronize() {
+      advance();
+      for (size_t i = 0; i < state.uploads; ++i)
+        std::ranges::copy(state.pending[i], state.allocated[i]);
+    }
+    bool release(uint64_t *address) noexcept {
+      state.released[state.releases++] = address;
+      delete[] address;
+      return !state.fail_release;
+    }
+  };
+  using DeviceTables = ntt::cuda::detail::ResidentNttDeviceTables<MockRuntime>;
+  const std::array<uint64_t, 2> forward{1, 2}, inverse{3, 4};
+  const std::array<uint64_t, 1> moduli{17}, normalization{15};
+  const std::array<std::span<const uint64_t>, 4> source{forward, inverse, moduli, normalization};
+
+  for (size_t failure = 0; failure <= 9; ++failure) {
+    MockRuntime::State state;
+    state.fail_at = failure;
+    DeviceTables tables({state});
+    rejects([&] { (void)tables.addresses(); }, "uninitialized device tables are visible");
+    if (failure) {
+      rejects([&] { tables.initialize(source); }, "device table setup swallowed a failure");
+      rejects([&] { (void)tables.addresses(); }, "failed upload exposed device tables");
+      check(state.releases == 0, "failed setup released resources before its owner drained");
+    } else {
+      tables.initialize(source);
+      for (size_t i = 0; i < source.size(); ++i)
+        check(std::ranges::equal(source[i], std::span{tables.addresses()[i], source[i].size()}),
+              "device owner uploaded different values");
+    }
+    rejects([&] { tables.initialize(source); }, "device owner allowed duplicate initialization");
+    check(tables.retire() && state.allocations == state.releases, "device owner leaked an allocation");
+    for (size_t i = 0; i < state.releases; ++i)
+      check(state.released[i] == state.allocated[state.allocations - 1 - i],
+            "device owner changed cleanup order");
+  }
+
+  MockRuntime::State state;
+  state.fail_release = true;
+  DeviceTables tables({state});
+  tables.initialize(source);
+  check(!tables.retire() && !tables.retire() && state.releases == 4,
+        "ambiguous frees received retirement credit or were retried");
+}
+
+void resident_device_table_leases() {
+  struct MockTables {
+    unsigned retire_calls = 0;
+    bool free_succeeds = true;
+    bool retire() noexcept { ++retire_calls; return free_succeeds; }
+  };
+  using Lease = ntt::cuda::detail::ResidentNttDeviceLease<MockTables>;
+  constexpr size_t bytes = 20 * sizeof(uint64_t);
+  for (const auto device : {Device{0, 11}, Device{0, 12}}) {
+    const NttPlanKey plan{device, 8, {{17, 3}}, Encoding::CanonicalU64,
+                          TableConvention::OpenFheBitReversed, 1};
+    auto registry = std::make_shared<DeviceNttRegistry>(device, bytes, bytes);
+    auto payload = std::make_shared<MockTables>();
+    auto uploader = std::make_unique<Lease>(registry, plan, payload);
+    auto reader = std::make_unique<Lease>(registry, plan, std::make_shared<MockTables>());
+    check(uploader->uploader() && !reader->uploader() && &reader->tables() == payload.get(),
+          "pending resident sessions did not share the upload payload");
+    check(!reader->wait_for_upload(0ms), "unresolved upload became visible");
+    auto waiting = std::async(std::launch::async, [&] { return reader->wait_for_upload(5s); });
+    uploader->finish_upload(true);
+    check(waiting.get(), "pending reader did not observe upload completion");
+    uploader.reset();
+    check(payload->retire_calls == 0 && registry->credits().device_bytes == bytes,
+          "uploader exit released a table held by a reader");
+    reader.reset();
+    check(payload->retire_calls == 1 && registry->credits().device_bytes == 0,
+          "last lease did not release table and credits");
+
+    uploader = std::make_unique<Lease>(registry, plan, payload);
+    reader = std::make_unique<Lease>(registry, plan, std::make_shared<MockTables>());
+    uploader->finish_upload(false);
+    check(!reader->wait_for_upload(0ms), "failed upload became valid");
+    uploader->confirm_upload_drain();
+    uploader.reset();
+    reader.reset();
+    check(payload->retire_calls == 2 && registry->credits().staging_bytes == 0,
+          "drained failure did not retire");
+
+    uploader = std::make_unique<Lease>(registry, plan, payload);
+    if (device.session == 11) {
+      uploader->finish_upload(false);
+      uploader.reset();
+      check(payload->retire_calls == 2 && registry->credits().staging_bytes == bytes,
+            "undrained failure released its upload storage");
+    } else {
+      payload->free_succeeds = false;
+      uploader->finish_upload(true);
+      uploader.reset();
+      check(payload->retire_calls == 3 && registry->credits().staging_bytes == 0,
+            "ambiguous free was skipped or retried");
+    }
+    check(registry->credits().device_bytes == bytes, "failed generation released device credits");
+    rejects([&] { Lease retry(registry, plan, std::make_shared<MockTables>()); },
+            "quarantined table was readmitted");
+  }
+}
 } // namespace
 int main() {
   try {
@@ -422,6 +549,8 @@ int main() {
     lru_and_atomic_admission(); capacity_failure_and_close(); close_publication_race();
     concurrent_budget_pressure(); real_conversion_table();
     resident_ntt_cache_reuse(); resident_ntt_setup_lifetime();
+    resident_device_table_owner();
+    resident_device_table_leases();
     std::cout << "HOST PLAN CACHE PASS: " << checks.load()
               << " checks; CPU tables only, no CUDA upload or GPU execution\n";
     return 0;

@@ -235,6 +235,14 @@ It tests concurrent admission, upload readiness, failed-drain retention and
 separate staging/device credits. The resident CUDA runtime still owns its
 device tables individually.
 
+December 6 routes CUDA setup through a single allocation owner for the
+four resident NTT tables. It exposes addresses after synchronization and
+reports unsuccessful frees to its caller. Offline tests cover failures
+at each allocation, upload and synchronization step. The device registry
+now shares owners across overlapping sessions in one CUDA context. The
+last lease attempts retirement and credits return after a successful free.
+Retaining idle device tables and validating on hardware remain follow-ups.
+
 A plan contains reusable tables for an operation. Identify it with every
 parameter that affects its values. Allow only one pending upload per plan,
 and make later readers wait until it is ready. Keep it alive while callers

@@ -224,6 +224,14 @@ The separate `resident_cuda_hybrid_parameter_matrix` gate adds 21 cases with
 different prime settings, digit group sizes and active levels. Retain its
 exactness log for each schedule before collecting timings.
 
+Extended probes run `ntt_resident_cuda_tests --table-reuse` for both schedules.
+The probe requires one completed table upload with four CUDA allocations and
+four copies. It checks an OpenFHE forward result after the uploader closes,
+requires zero frees at that point, and requires four successful frees after
+the last session and completion handle release. A private-table fallback
+fails the reuse probe. The batch retains the status and
+`device-table-reuse-<schedule>.log` and continues independent profiling.
+
 Each schedule has 32 matrix measurement jobs. Complete the same inputs,
 primes, roots, seed and timing scopes before comparing versions. The default
 matrix runs schedules sequentially; controlled repeats use

@@ -262,14 +262,30 @@ class BatchTests(unittest.TestCase):
                     patch.object(current, 'start_clock'), patch.object(current, 'stop_clock'), \
                     patch.object(gpu_session, 'main', return_value=0), \
                     patch.object(current, 'repeat') as repeat, patch.object(current, 'profiles') as profiles, \
+                    patch.object(current, 'check_device_table_reuse') as reuse, \
                     patch.object(current, 'analyze') as analyze:
                 self.assertEqual(current.execute(), 0)
             self.assertEqual([call.args for call in repeat.call_args_list],
                              [(), ('gpu-public', 40, 30), ('gpu-public', 40, 60)])
             profiles.assert_called_once()
+            reuse.assert_called_once()
             analyze.assert_not_called()
             self.assertEqual(current.report['analysis'], 'DEFERRED_TO_LOCAL')
             self.assertTrue(args.output_dir.with_suffix('.tar.gz.sha256').exists())
+
+    def test_device_table_reuse_probes_both_schedules(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            current = batch.Batch(options(Path(temporary)))
+            with patch.object(current, 'run') as run:
+                current.check_device_table_reuse()
+            self.assertEqual(
+                {call.args[0]: (call.args[1][0].parent.name, call.args[1][0].name,
+                                call.args[1][1], call.kwargs['optional'])
+                 for call in run.call_args_list},
+                {f'device-table-reuse-{schedule}':
+                    (schedule, 'ntt_resident_cuda_tests', '--table-reuse', True)
+                 for schedule in ('group_twiddle_ct', 'legacy_dif')})
+            self.assertEqual(run.call_count, 2)
 
     def test_missing_profile_artifacts_are_not_reported_as_captured(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -1,6 +1,8 @@
 // Same exact-array cases on the deferred CPU transport and prepared CUDA driver.
 #include "ntt/resident.hpp"
-#ifndef NTT_RESIDENT_CUDA
+#ifdef NTT_RESIDENT_CUDA
+#include "ntt/resident_ntt_tables.hpp"
+#else
 #include "support/resident_host_driver.hpp"
 #endif
 #include "lattice/lat-hal.h"
@@ -9,6 +11,8 @@
 #include "support/resident_conversion_cases.hpp"
 #include <bit>
 #include <iostream>
+#include <optional>
+#include <string_view>
 
 using namespace ntt::proposal;
 namespace {
@@ -52,6 +56,46 @@ void compare(std::span<const uint64_t> a, std::span<const uint64_t> b, const cha
     ++comparisons;
     if (a[i] != b[i]) throw std::runtime_error(std::string(operation) + " mismatch at " + std::to_string(i));
   }
+}
+void overlapping_sessions([[maybe_unused]] bool require_device_reuse = false) {
+  constexpr uint64_t n = 4096;
+  const auto q = ntt::find_primes(n, 1, 30).front();
+  const auto parameters = Parameters::create(n, {{q, ntt::find_psi(q, n)}}, {}, 1);
+  const PolynomialLayout layout{parameters, 1, q_prefix(*parameters, 1),
+                                Domain::Coefficient, Order::Natural};
+  std::vector<uint64_t> values(n);
+  values[17] = q - 1;
+#ifdef NTT_RESIDENT_CUDA
+  ntt::cuda::detail::ResidentNttTableTrace trace;
+  const ntt::cuda::detail::ScopedResidentNttTableTrace tracing(trace);
+  size_t frees_after_uploader = 0;
+#endif
+  {
+    std::optional<ntt::resident::Session> first(session(layout));
+    auto second = session(layout);
+    const auto pending = second.download(second.forward(second.upload(values)));
+    first.reset();
+#ifdef NTT_RESIDENT_CUDA
+    frees_after_uploader = trace.frees;
+#endif
+    compare(pending.wait_values(), reference(layout, values, values, 1),
+            "forward after another session closes");
+    second.close();
+  }
+#ifdef NTT_RESIDENT_CUDA
+  if (require_device_reuse) {
+    std::cout << "RESIDENT CUDA TABLE REUSE allocations=" << trace.allocations
+              << " copies=" << trace.copies << " copy_bytes=" << trace.copy_bytes
+              << " uploads=" << trace.completed_uploads
+              << " frees_after_uploader=" << frees_after_uploader
+              << " final_frees=" << trace.frees << '\n';
+    require(trace.allocations == 4 && trace.copies == 4 && trace.completed_uploads == 1 &&
+                trace.copy_bytes == (2 * (n + 1) + 2) * sizeof(uint64_t),
+            "overlapping sessions did not share one device table upload");
+    require(frees_after_uploader == 0 && trace.frees == 4,
+            "device tables were not freed after the last session");
+  }
+#endif
 }
 void run(bool smoke) {
   constexpr uint64_t n = 65536;
@@ -102,9 +146,16 @@ void run(bool smoke) {
 } // namespace
 int main(int argc, char **argv) {
   try {
+#ifdef NTT_RESIDENT_CUDA
+    if (argc == 2 && std::string_view(argv[1]) == "--table-reuse") {
+      overlapping_sessions(true);
+      return 0;
+    }
+#endif
     const bool smoke = argc == 2 && std::string(argv[1]) == "--smoke";
     if (argc != 1 && !smoke) throw std::invalid_argument("usage: resident exact test [--smoke]");
     run(smoke);
+    overlapping_sessions();
     comparisons += resident_conversion_cases::run(session, smoke);
 #ifdef NTT_RESIDENT_CUDA
     std::cout << "NATIVE CUDA RESIDENT EXACT CHECKS: ";

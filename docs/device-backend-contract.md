@@ -337,8 +337,24 @@ both until drain is confirmed. Drain returns the staging reservation.
 A table can begin retirement once uploads and readers are quiescent and
 all session leases are released. Device credits return only after the adapter
 confirms a successful free. The prototype counts payload bytes and tracks the
-decisions. The CUDA adapter still needs to supply events, release actual
-allocations and choose an eligible entry when the cache is full.
+decisions. Registry integration still needs CUDA event and free evidence,
+plus an eviction policy for a full cache.
+
+Resident CUDA setup places its four allocations in one
+[`ResidentNttDeviceTables` owner](../include/ntt/resident_ntt_tables.hpp).
+The owner publishes addresses after setup stream synchronization and
+reports retirement success only when every CUDA free succeeds.
+
+The adapter shares this owner across overlapping sessions with the exact
+same table key and CUDA context ID. It queries the driver through CUDA's
+runtime entry-point API. Toolkits without that entry point use private
+device tables. A pending reader waits for setup completion before submitting
+its own stream work. The operation journal retains each context's lease
+through queued work, and setup retains its owner when a drain fails.
+The last lease starts retirement. A failed free leaves the plan charged
+in the registry. A fresh session after the last lease releases uploads
+again. Native concurrency and timing checks are queued.
+[NVIDIA CUDA context management](https://docs.nvidia.com/cuda/archive/12.8.1/cuda-driver-api/group__CUDA__CTX.html)
 
 ## 7. Budget the Hybrid lifetimes
 
