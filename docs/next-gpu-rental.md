@@ -164,6 +164,44 @@ Container root alone does not grant host counters; see
 Blocked counters do not prevent independent correctness, timing or working
 timeline capture. The batch's later profiles do not replace this early probe.
 
+### Run only the reuse and D14 profiling checks
+
+On the selected RTX 4080 SUPER, use a clean checkout and the prepared
+N=65,536, three-tower, 60-bit vector and its hash manifest. With CMake,
+CUDA, Nsight Systems, Nsight Compute and pinned OpenFHE available, run one
+command from the restored source checkout.
+
+```sh
+python3 scripts/gpu_rental_batch.py --mode gpu --focused \
+  --cuda-root /usr/local/cuda --openfhe-prefix /path/to/openfhe-install \
+  --prepared-vectors /path/to/prepared --jobs 8 --budget-minutes 20 \
+  --build-dir build/focused-gpu --output-dir bench-results-focused
+```
+
+The command validates a small CUDA workload, checks that its GPU kernel
+appears inside the NVTX range, and checks for numeric SM, L2 and DRAM
+counters. It builds the two reuse probes after that access check. When
+counter access succeeds, it also captures a CUDA/NVTX timeline for the
+prepared workload and collects counters for the group-twiddle forward
+strided pass. The timeline summary counts actual launches in the sample
+ranges and sums their kernel durations. For a standalone access check, replace `--focused` with
+`--access-only` and omit the prepared-vector and OpenFHE arguments.
+
+After transferring and verifying the archive, run `python3
+scripts/gpu_profile_probe.py /path/to/extracted/records` to reconstruct
+the summary from the raw evidence. Pass `--baseline /path/to/baseline/records`
+to validate the accepted timing records alongside the new capture. The
+report matches the card model, compute capability and exact vector hash,
+and identifies changes in source revision, instance or driver. It keeps
+GPU-event and public-call timings separate. The report indicates whether
+the workload trace and strided counters are ready for review.
+`BLOCKED` indicates a profiler permission error. `UNVERIFIED` covers
+missing, incomplete or invalid evidence. A focused run leaves the
+existing correctness and timing matrix available through the full queue.
+Close D14 after reviewing the numeric report for the accepted source and
+workload. Use it with the baseline timings to support the D15 bottleneck
+decision. [Nsight Compute CLI](https://docs.nvidia.com/nsight-compute/NsightComputeCli/)
+
 ### Preview and execute the prepared queue
 
 After restoring, review the complete plan without running GPU work:

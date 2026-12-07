@@ -209,7 +209,7 @@ class Batch:
         finally:
             self.save()
 
-    def preflight(self):
+    def preflight(self, *, collect_sanitizer=True):
         commit = self.run('source', ['git', 'rev-parse', 'HEAD']).strip()
         if self.run('source-state', ['git', 'status', '--porcelain']).strip():
             raise ValueError('Native measurements require a clean checkout')
@@ -227,7 +227,8 @@ class Batch:
             raise ValueError(f'This batch requires {expected_model} / compute {expected_capability}; '
                              f'found {name} / compute {capability}')
         self.report['device'] = dict(index=index, uuid=uuid, name=name, compute_cap=capability, driver=driver)
-        self.run('sanitizer-version', ['compute-sanitizer', '--version'])
+        if collect_sanitizer:
+            self.run('sanitizer-version', ['compute-sanitizer', '--version'])
         return uuid.strip()
 
     def start_clock(self):
@@ -393,6 +394,9 @@ class Batch:
         self.report['analysis'] = 'VALIDATED'
 
     def execute(self):
+        if getattr(self.args, 'focused', False) or getattr(self.args, 'access_only', False):
+            from gpu_profile_probe import execute
+            return execute(self, archive)
         self.output.mkdir(parents=True, exist_ok=False)
         self.save()
         previous_device = os.environ.get('CUDA_VISIBLE_DEVICES')
@@ -526,6 +530,11 @@ def main(argv=None):
                      help='Locally prepared ciphertexts, key-switch evaluation key and OpenFHE references')
     cli.add_argument('--extended-probes', action='store_true',
                      help='Add 40-tower public-call repeats and an Nsight Systems SQLite export')
+    focused = cli.add_mutually_exclusive_group()
+    focused.add_argument('--focused', action='store_true',
+                         help='Run profiler access, shared-table reuse, and the strided profile only')
+    focused.add_argument('--access-only', action='store_true',
+                         help='Run only the small native profiler-access probe')
     cli.add_argument('--defer-analysis', action='store_true',
                      help='Archive raw evidence and run analyze_gpu_batch.py on a local machine')
     cli.add_argument('--same-host-cpu', action='store_true',
@@ -540,6 +549,14 @@ def main(argv=None):
     args = cli.parse_args(argv)
     if not 0 < args.budget_minutes <= 1440 or args.jobs < 1 or args.device_index < 0 or not 1 <= args.command_timeout <= 7200:
         cli.error('Require budget in (0,1440] minutes, positive jobs, nonnegative device and timeout 1..7200')
+    if args.focused or args.access_only:
+        if args.mode != 'gpu':
+            cli.error('Focused profiling and access checks require --mode gpu')
+        if args.focused and args.prepared_vectors is None:
+            cli.error('--focused requires --prepared-vectors')
+        if any((args.rotation_fixture, args.keyswitch_fixture, args.conversion_references,
+                args.same_host_cpu, args.extended_probes, args.defer_analysis)):
+            cli.error('Full-batch options belong to the full GPU queue')
     prepared = args.prepared_vectors is not None or args.conversion_references is not None
     if prepared and args.mode == 'offline':
         cli.error('Prepared vectors and references are used by the GPU batch, not offline compilation')

@@ -1,0 +1,208 @@
+import csv
+from contextlib import closing
+import io
+import json
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+import gpu_profile_probe as probe
+
+
+def raw_csv(kernel, metrics, values):
+    stream = io.StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(['ID', 'Process ID', 'Kernel Name', *metrics])
+    writer.writerow(['', '', '', *['unit'] * len(metrics)])
+    writer.writerow([0, 10, kernel, *values])
+    return stream.getvalue()
+
+
+def sqlite_trace(path, kernel, label):
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript("""
+            CREATE TABLE StringIds (id INTEGER, value TEXT);
+            CREATE TABLE NVTX_EVENTS (start INTEGER, end INTEGER, text TEXT, textId INTEGER);
+            CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL (start INTEGER, end INTEGER, shortName INTEGER);
+            INSERT INTO NVTX_EVENTS VALUES (1, 10, NULL, 2);
+            INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (2, 9, 1);
+        """)
+        db.executemany('INSERT INTO StringIds VALUES (?, ?)', [(1, kernel), (2, label)])
+
+
+def profile_stdout():
+    return '\n'.join(json.dumps(row) for row in (
+        dict(type='workload', profiled=True, n=65536, towers=3,
+             transform_schedule='group_twiddle_ct', moduli=[1 << 59] * 3),
+        dict(type='complete', operations=3),
+    )) + '\n'
+
+
+class ProfileEvidenceTests(unittest.TestCase):
+    def test_trace_requires_named_gpu_kernel_in_named_range(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'trace.sqlite'
+            sqlite_trace(path, probe.ACCESS_KERNEL, probe.ACCESS_RANGE)
+            self.assertTrue(probe.trace_has_gpu_range(path))
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('UPDATE CUPTI_ACTIVITY_KIND_KERNEL SET end = 11')
+            self.assertFalse(probe.trace_has_gpu_range(path))
+            self.assertFalse(probe.trace_has_gpu_range(path.with_name('missing.sqlite')))
+
+    def test_kernel_sum_does_not_double_count_nested_ranges(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'trace.sqlite'
+            sqlite_trace(path, probe.STRIDED_KERNEL, 'ntt.sample')
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('INSERT INTO NVTX_EVENTS VALUES (0, 12, ?, NULL)', ('ntt.sample',))
+                db.execute('INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (12, 13, 1)')
+            self.assertEqual(probe.trace_kernels(path, 'ntt.sample'),
+                             {probe.STRIDED_KERNEL: dict(launches=1, summed_kernel_ns=7)})
+
+    def test_profile_requires_correct_workload_and_completion(self):
+        raw = profile_stdout()
+        self.assertTrue(probe.completed_profile(raw))
+        self.assertFalse(probe.completed_profile(raw.splitlines()[0]))
+        self.assertFalse(probe.completed_profile(raw.replace('65536', '4096')))
+        self.assertFalse(probe.completed_profile(raw.replace('"profiled"', '"simulation": true, "profiled"')))
+
+    def test_raw_counters_require_all_finite_metrics_on_one_matching_launch(self):
+        for bad in ('N/A', 'nan', 'inf', '-1'):
+            raw = raw_csv(probe.ACCESS_KERNEL, probe.ACCESS_METRICS, ['1,204', 256, bad])
+            self.assertEqual(probe.counter_launches(raw, probe.ACCESS_KERNEL, probe.ACCESS_METRICS), [])
+        raw = raw_csv(probe.ACCESS_KERNEL, probe.ACCESS_METRICS, ['1,204', 256, 16])
+        self.assertEqual(probe.counter_launches(raw, 'some_other_kernel', probe.ACCESS_METRICS), [])
+        self.assertEqual(probe.counter_launches(raw, probe.ACCESS_KERNEL, probe.ACCESS_METRICS)[0]['metrics'],
+                         dict(zip(probe.ACCESS_METRICS, [1204, 256, 16])))
+
+    def test_long_form_counters_and_strided_ratio(self):
+        text = 'ID,Process ID,Kernel Name,Metric Name,Metric Value\n' + '\n'.join(
+            f'0,8,{probe.STRIDED_KERNEL},{name},{value}'
+            for name, value in zip(probe.STRIDED_METRICS, [100, 256, 4096, 64, 8, 50, 30])
+        )
+        rows = probe.counter_launches(text, probe.STRIDED_KERNEL, probe.STRIDED_METRICS)
+        self.assertEqual(rows[0]['global_load_sectors_per_request'], 8)
+        text = text.replace('0,8,', '1,8,', 1)
+        self.assertEqual(probe.counter_launches(text, probe.STRIDED_KERNEL, probe.STRIDED_METRICS), [])
+
+
+class FakeBatch:
+    def __init__(self, directory, *, blocked=False, access_only=False):
+        self.output = directory / 'records'
+        self.build = directory / 'build'
+        self.args = SimpleNamespace(
+            access_only=access_only, cuda_root=Path('/cuda'), openfhe_prefix=Path('/openfhe'),
+            prepared_vectors=directory / 'prepared', jobs=2,
+        )
+        self.report = dict(target=dict(cuda_architecture='89'), stages=[],
+                           gpu_execution='NOT_RUN')
+        self.commands = {}
+        self.blocked = blocked
+
+    def save(self):
+        (self.output / 'batch.json').write_text(json.dumps(self.report))
+
+    def preflight(self, *, collect_sanitizer):
+        assert not collect_sanitizer
+        return 'GPU-expected'
+
+    def run(self, name, command, **kwargs):
+        self.commands[name] = command
+        result = ''
+        status = 'PASS'
+        if name in ('access-exact', 'access-trace'):
+            result = 'PROFILE_PROBE_EXACT\n'
+        elif name == 'access-trace-export':
+            sqlite_trace(self.output / 'access-trace.sqlite', probe.ACCESS_KERNEL, probe.ACCESS_RANGE)
+        elif name == 'strided-trace':
+            result = profile_stdout()
+        elif name == 'strided-trace-export':
+            sqlite_trace(self.output / 'strided-trace.sqlite', probe.STRIDED_KERNEL, 'ntt.sample')
+        elif name.endswith('-counters'):
+            if self.blocked:
+                status, result = 'FAIL', 'ERR_NVGPUCTRPERM\n'
+            else:
+                (self.output / (name + '.ncu-rep')).write_bytes(b'fake capture')
+                if name == 'strided-counters':
+                    result = profile_stdout()
+        elif name == 'access-counters-csv':
+            result = raw_csv(probe.ACCESS_KERNEL, probe.ACCESS_METRICS, [1, 2, 3])
+        elif name == 'strided-counters-csv':
+            result = raw_csv(probe.STRIDED_KERNEL, probe.STRIDED_METRICS, [1, 2, 3, 64, 8, 50, 30])
+        elif name.startswith('device-table-reuse-'):
+            result = probe.REUSE_LINE + '\n'
+        (self.output / (name + '.log')).write_text(result)
+        self.report['stages'].append(dict(name=name, status=status))
+        self.save()
+        return result if status == 'PASS' else None
+
+    def check_device_table_reuse(self):
+        for schedule in probe.NTT_SCHEDULES:
+            self.run('device-table-reuse-' + schedule, [])
+
+
+class FocusedRunTests(unittest.TestCase):
+    def test_permission_block_keeps_both_reuse_checks_and_archives(self):
+        self.scenario(blocked=True, access_only=False)
+
+    def test_confirmed_access_profiles_only_the_forward_strided_pass(self):
+        self.scenario(blocked=False, access_only=False)
+
+    def test_access_only_leaves_both_resident_builds_out_of_queue(self):
+        self.scenario(blocked=False, access_only=True)
+
+    def scenario(self, *, blocked, access_only):
+        with tempfile.TemporaryDirectory() as directory:
+            batch = FakeBatch(Path(directory), blocked=blocked, access_only=access_only)
+            with patch.object(probe, 'check_vector', return_value=Path('/checked-vector')), \
+                    patch.object(probe, 'vector_hashes', return_value={}), \
+                    patch.object(probe, 'digest', return_value='input-hash'), \
+                    patch('builtins.print'):
+                archived = []
+                self.assertEqual(probe.execute(batch, archived.append), 0)
+            self.assertEqual(archived, [batch.output])
+            summary = probe.summarize(batch.output)
+            self.assertEqual(summary['trace'], 'CONFIRMED')
+            self.assertEqual(summary['access']['status'], 'BLOCKED' if blocked else 'CONFIRMED')
+            self.assertEqual(set(summary['reuse'].values()), {'UNVERIFIED'} if access_only else {'PASS'})
+            self.assertEqual(list(batch.commands).count('strided-counters'), int(not blocked and not access_only))
+            self.assertEqual(sum(name.startswith('configure-') for name in batch.commands), 0 if access_only else 2)
+            if not blocked and not access_only:
+                self.assertLess(list(batch.commands).index('access-counters'),
+                                list(batch.commands).index('configure-group_twiddle_ct'))
+                self.assertIn('regex:.*forward_strided_group_kernel.*', batch.commands['strided-counters'])
+                self.assertEqual(summary['strided']['launches'][0]['global_load_sectors_per_request'], 8)
+                self.assertEqual(summary['timeline']['status'], 'CONFIRMED')
+                self.assertEqual(batch.report['status'], 'FOCUSED_CHECKS_RECORDED')
+            elif blocked:
+                self.assertEqual(summary['timeline']['status'], 'UNVERIFIED')
+                self.assertEqual(batch.report['status'], 'FOCUSED_CHECKS_WITH_LIMITATIONS')
+
+    def test_baseline_uses_exact_vector_and_identifies_separate_instances(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            previous = dict(name='RTX 4080 SUPER', compute_cap='8.9', uuid='A', driver='595')
+            current = dict(previous, uuid='B', driver='596')
+            (root / 'batch.json').write_text(json.dumps(dict(
+                status='GPU_BATCH_PASSED_WITH_LIMITATIONS', source_commit='previous', device=previous)))
+            context = dict(source_commit='previous', prepared_vector_sha256={
+                probe.vector_name(*probe.PROFILE_CELL): 'vector-hash'})
+            rows = [dict(n=65536, towers=3, prime_bits=60, operation='gpu_forward', timing=timing)
+                    for timing in ('cuda_event_resident_and_pinned_copy', 'host_wall_gpu_public_call')]
+            focused = dict(device=current, source_commit='current', vector_sha256='vector-hash',
+                           strided=dict(status='CONFIRMED'), timeline=dict(status='CONFIRMED'))
+            with patch('analyze_gpu_batch.analyze', return_value=({'group_twiddle_ct': context}, rows, [])):
+                result = probe.compare_baseline(focused, root)
+                self.assertTrue(result['ready_for_bottleneck_review'])
+                self.assertEqual(result['baseline_forward_timings'], rows)
+                for field in ('same_source', 'same_instance', 'same_driver'):
+                    self.assertFalse(result[field])
+                self.assertFalse(probe.compare_baseline(dict(focused, vector_sha256='wrong'), root)
+                                 ['comparable_workload'])
+                self.assertFalse(probe.compare_baseline(dict(focused, timeline={'status': 'UNVERIFIED'}), root)
+                                 ['ready_for_bottleneck_review'])
