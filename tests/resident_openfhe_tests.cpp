@@ -1,4 +1,6 @@
 // Same exact-array cases on the deferred CPU transport and prepared CUDA driver.
+#include "ntt/bitrev.hpp"
+#include "ntt/mod_arith.hpp"
 #include "ntt/resident.hpp"
 #ifdef NTT_RESIDENT_CUDA
 #include "ntt/resident_ntt_tables.hpp"
@@ -97,6 +99,153 @@ void overlapping_sessions([[maybe_unused]] bool require_device_reuse = false) {
   }
 #endif
 }
+
+struct MonomialFixture {
+  static constexpr uint64_t n = 4096, log_n = 12, degree = 17;
+  const uint64_t modulus = ntt::find_primes(n, 1, 30).front();
+  const uint64_t root = ntt::find_psi(modulus, n);
+
+  PolynomialLayout layout(uint64_t psi) const {
+    auto parameters = Parameters::create(n, {{modulus, psi}}, {}, 1);
+    return PolynomialLayout{parameters, 1, q_prefix(*parameters, 1),
+                            Domain::Coefficient, Order::Natural};
+  }
+  std::vector<uint64_t> expected_forward(uint64_t psi) const {
+    // X^17 evaluated at the odd powers of psi in bit-reversed storage order.
+    std::vector<uint64_t> output(n);
+    for (uint64_t index = 0; index < n; ++index) {
+      const auto odd_exponent = 2 * ntt::bit_reverse(index, log_n) + 1;
+      output[index] = ntt::pow_mod(psi, degree * odd_exponent, modulus);
+    }
+    return output;
+  }
+  std::vector<uint64_t> input() const {
+    std::vector<uint64_t> coefficients(n);
+    coefficients[degree] = 1;
+    return coefficients;
+  }
+};
+
+void overlapping_distinct_roots([[maybe_unused]] bool require_device_isolation = false) {
+  const MonomialFixture fixture;
+  const auto other_root = ntt::pow_mod(fixture.root, 3, fixture.modulus);
+  const auto input = fixture.input();
+  const auto expected = fixture.expected_forward(fixture.root);
+  const auto other_expected = fixture.expected_forward(other_root);
+  require(expected != other_expected, "distinct roots must produce distinct test outputs");
+
+#ifdef NTT_RESIDENT_CUDA
+  ntt::cuda::detail::ResidentNttTableTrace trace;
+  const ntt::cuda::detail::ScopedResidentNttTableTrace tracing(trace);
+  size_t frees_after_first_close = 0;
+#endif
+  {
+    std::optional<ntt::resident::Session> first(session(fixture.layout(fixture.root)));
+    auto second = session(fixture.layout(other_root));
+    const auto second_result = second.download(second.forward(second.upload(input)));
+    {
+      const auto first_result = first->download(first->forward(first->upload(input)));
+      compare(first_result.wait_values(), expected, "first root with a second session active");
+    }
+    first.reset();
+#ifdef NTT_RESIDENT_CUDA
+    frees_after_first_close = trace.frees;
+#endif
+    compare(second_result.wait_values(), other_expected, "second root after first session closes");
+    second.close();
+  }
+#ifdef NTT_RESIDENT_CUDA
+  if (require_device_isolation) {
+    require(trace.allocations == 8 && trace.copies == 8 && trace.completed_uploads == 2 &&
+                trace.copy_bytes == 2 * (2 * (fixture.n + 1) + 2) * sizeof(uint64_t),
+            "distinct roots did not receive separate device table uploads");
+    require(frees_after_first_close == 4 && trace.frees == 8,
+            "distinct roots did not retire their device tables independently");
+    std::cout << "RESIDENT CUDA DISTINCT ROOTS uploads=" << trace.completed_uploads
+              << " frees_after_first_close=" << frees_after_first_close
+              << " final_frees=" << trace.frees << '\n';
+  }
+#endif
+}
+
+#ifdef NTT_RESIDENT_CUDA
+constexpr size_t monomial_table_bytes = (2 * (MonomialFixture::n + 1) + 2) * sizeof(uint64_t);
+
+void sequential_device_cache() {
+  using namespace ntt::cuda::detail;
+  constexpr size_t bytes = monomial_table_bytes;
+  const MonomialFixture fixture;
+  const auto second_root = ntt::pow_mod(fixture.root, 3, fixture.modulus);
+  const auto third_root = ntt::pow_mod(fixture.root, 5, fixture.modulus);
+  const auto input = fixture.input();
+  ResidentNttTableTrace trace;
+  const ScopedResidentNttTableTrace tracing(trace);
+  auto cache = make_resident_ntt_cache(0, 2 * bytes, bytes);
+  const auto execute = [&](uint64_t root) {
+    auto current = make_cached_resident_session(fixture.layout(root), 0, cache);
+    const auto output = current.download(current.forward(current.upload(input)));
+    compare(output.wait_values(), fixture.expected_forward(root), "forward through the scoped device cache");
+    current.close();
+  };
+  execute(fixture.root);
+  execute(second_root);
+  execute(fixture.root);
+  require(trace.completed_uploads == 2 && trace.frees == 0,
+          "sequential sessions did not retain and reuse uploaded tables");
+  execute(third_root);
+  execute(fixture.root);
+  const auto evicted_frees = trace.frees;
+  require(trace.completed_uploads == 3 && evicted_frees == 4 &&
+              trace.allocations == 12 && trace.copies == 12 && trace.copy_bytes == 3 * bytes &&
+              cache->credits().device_bytes == 2 * bytes && cache->credits().staging_bytes == 0,
+          "device cache did not evict the least recently used plan");
+  cache.reset();
+  require(trace.frees == 12, "scoped device cache did not release its idle tables");
+  std::cout << "RESIDENT CUDA IDLE CACHE uploads=" << trace.completed_uploads
+            << " evicted_frees=" << evicted_frees << " final_frees=" << trace.frees << '\n';
+}
+
+void reduce_device_cache_budget() {
+  using namespace ntt::cuda::detail;
+  constexpr size_t bytes = monomial_table_bytes;
+  const MonomialFixture fixture;
+  const auto input = fixture.input();
+  ResidentNttTableTrace trace;
+  const ScopedResidentNttTableTrace tracing(trace);
+  auto cache = make_resident_ntt_cache(0, 3 * bytes, bytes);
+  size_t evicted_frees = 0;
+  {
+    auto active = make_cached_resident_session(fixture.layout(fixture.root), 0, cache);
+    for (const unsigned power : {3, 5}) {
+      const auto root = ntt::pow_mod(fixture.root, power, fixture.modulus);
+      auto idle = make_cached_resident_session(fixture.layout(root), 0, cache);
+      idle.close();
+    }
+
+    const auto pending = active.download(active.forward(active.upload(input)));
+    bool rejected = false;
+    try {
+      cache->set_device_budget(0);
+    } catch (const ContractError &) {
+      rejected = true;
+    }
+    require(rejected && cache->device_budget() == 3 * bytes && trace.frees == 0,
+            "device limit below the active table was not rejected without eviction");
+    cache->set_device_budget(bytes);
+    evicted_frees = trace.frees;
+    require(cache->device_budget() == bytes && cache->credits().device_bytes == bytes &&
+                trace.completed_uploads == 3 && evicted_frees == 8,
+            "device budget reduction did not free both idle plans");
+    compare(pending.wait_values(), fixture.expected_forward(fixture.root), "forward after budget reduction");
+    active.close();
+  }
+  cache.reset();
+  require(trace.frees == 12, "remaining plan did not free at the end of the cache scope");
+  std::cout << "RESIDENT CUDA BUDGET REDUCTION uploads=" << trace.completed_uploads
+            << " evicted_frees=" << evicted_frees << " final_frees=" << trace.frees << '\n';
+}
+#endif
+
 void run(bool smoke) {
   constexpr uint64_t n = 65536;
   std::vector<Tower> q;
@@ -146,16 +295,34 @@ void run(bool smoke) {
 } // namespace
 int main(int argc, char **argv) {
   try {
+    const std::string_view option = argc == 2 ? argv[1] : "";
 #ifdef NTT_RESIDENT_CUDA
-    if (argc == 2 && std::string_view(argv[1]) == "--table-reuse") {
-      overlapping_sessions(true);
+    if (option == "--table-idle-cache") {
+      sequential_device_cache();
+      return 0;
+    }
+    if (option == "--table-budget-reduction") {
+      reduce_device_cache_budget();
       return 0;
     }
 #endif
-    const bool smoke = argc == 2 && std::string(argv[1]) == "--smoke";
-    if (argc != 1 && !smoke) throw std::invalid_argument("usage: resident exact test [--smoke]");
+    if (option == "--table-reuse" || option == "--table-root-isolation") {
+      if (option == "--table-reuse")
+        overlapping_sessions(true);
+      else
+        overlapping_distinct_roots(true);
+#ifndef NTT_RESIDENT_CUDA
+      std::cout << "HOST TEST TRANSPORT (NO GPU): " << comparisons << " residues passed\n";
+#endif
+      return 0;
+    }
+    const bool smoke = option == "--smoke";
+    if (argc != 1 && !smoke)
+      throw std::invalid_argument(
+          "usage: resident exact test [--smoke|--table-reuse|--table-root-isolation]");
     run(smoke);
     overlapping_sessions();
+    overlapping_distinct_roots();
     comparisons += resident_conversion_cases::run(session, smoke);
 #ifdef NTT_RESIDENT_CUDA
     std::cout << "NATIVE CUDA RESIDENT EXACT CHECKS: ";

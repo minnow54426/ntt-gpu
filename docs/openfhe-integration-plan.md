@@ -17,7 +17,7 @@ acceptance checks pass.
 Target OpenFHE 1.6.1 and N=65536. Use the [RTX 4080 SUPER](rtx-4080-super.md)
 as the primary target for development and native acceptance. Baseline
 benchmarks also span N=4096–65536 and 30/50/55/60-bit primes in `uint64_t`.
-Last reviewed: 2026-12-05 (Asia/Shanghai).
+Last reviewed: 2026-12-09 (Asia/Shanghai).
 
 ## Live tracker
 
@@ -46,9 +46,16 @@ validated frozen source `af28e38` on both schedules. Native builds, setup
 fault-injection, exact arrays, 56 sanitizer checks, timing and CUDA/NVTX
 traces are recorded. Nsight Compute returned `ERR_NVGPUCTRPERM`.
 
+The [December 9 RTX 4080 SUPER run](journal/2026-12-09.md) verified shared
+device table uploads and retirement for both NTT schedules. Its access
+probe captured CUDA/NVTX activity, and Nsight Compute again returned
+`ERR_NVGPUCTRPERM`. D14 remains open.
+
 The [host-table cache prototype](device-backend-contract.md#offline-host-table-cache)
 prepares B07's shared construction, leases and memory-admission rules on CPU.
-It is separate from CUDA dispatch and does not close a native or production gate.
+The [scoped device cache](device-backend-contract.md#device-ntt-ownership-prototype)
+adds sequential reuse and eviction to the next native queue. B07 production
+acceptance remains open.
 
 See the [next GPU rental queue](next-gpu-rental.md) for the offline work and
 the order of the bundled native checks.

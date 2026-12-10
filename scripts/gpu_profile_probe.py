@@ -26,6 +26,15 @@ STRIDED_METRICS = ACCESS_METRICS + (
 )
 REUSE_LINE = ('RESIDENT CUDA TABLE REUSE allocations=4 copies=4 copy_bytes=65568 '
               'uploads=1 frees_after_uploader=0 final_frees=4')
+ROOT_ISOLATION_LINE = 'RESIDENT CUDA DISTINCT ROOTS uploads=2 frees_after_first_close=4 final_frees=8'
+IDLE_CACHE_LINE = 'RESIDENT CUDA IDLE CACHE uploads=3 evicted_frees=4 final_frees=12'
+BUDGET_REDUCTION_LINE = 'RESIDENT CUDA BUDGET REDUCTION uploads=3 evicted_frees=8 final_frees=12'
+TABLE_CHECK_MARKERS = {
+    'reuse': REUSE_LINE,
+    'root_isolation': ROOT_ISOLATION_LINE,
+    'idle_cache': IDLE_CACHE_LINE,
+    'budget_reduction': BUDGET_REDUCTION_LINE,
+}
 
 
 def trace_kernels(database, range_name):
@@ -135,12 +144,18 @@ def summarize(directory):
     if (outcomes.get('strided-trace-export') == 'PASS' and
             completed_profile(log('strided-trace'))):
         timeline = trace_kernels(directory / 'strided-trace.sqlite', 'ntt.sample')
-    reuse = {}
-    for schedule in NTT_SCHEDULES:
-        name = 'device-table-reuse-' + schedule
+
+    def table_check(name, expected_line):
         exit_status = outcomes.get(name)
-        reuse[schedule] = ('UNVERIFIED' if exit_status is None else
-                           'PASS' if exit_status == 'PASS' and REUSE_LINE in log(name).splitlines() else 'FAIL')
+        if exit_status is None:
+            return 'UNVERIFIED'
+        return 'PASS' if exit_status == 'PASS' and expected_line in log(name).splitlines() else 'FAIL'
+
+    table_checks = {
+        name: {schedule: table_check(f"device-table-{name.replace('_', '-')}-{schedule}", marker)
+               for schedule in NTT_SCHEDULES}
+        for name, marker in TABLE_CHECK_MARKERS.items()
+    }
     return dict(source_commit=report.get('source_commit'), device=report.get('device'),
                 vector_sha256=report.get('vector_sha256'),
                 trace='CONFIRMED' if trace else 'UNVERIFIED',
@@ -148,7 +163,7 @@ def summarize(directory):
                 strided=counters('strided-counters', STRIDED_KERNEL, STRIDED_METRICS),
                 timeline=dict(status='CONFIRMED' if STRIDED_KERNEL in timeline else 'UNVERIFIED',
                               kernels=timeline),
-                reuse=reuse)
+                **table_checks)
 
 
 def compare_baseline(focused, baseline):
@@ -240,7 +255,7 @@ def build_and_check_tables(batch, profile_strided):
         if configured is not None:
             batch.run('build-' + schedule, ['cmake', '--build', directory, '--parallel',
                                              batch.args.jobs, '--target', *targets], optional=True)
-    batch.check_device_table_reuse()
+    batch.check_device_tables()
 
 
 def execute(batch, archive):
@@ -249,7 +264,7 @@ def execute(batch, archive):
     batch.report.pop('collector_arguments', None)
     batch.report['tasks'] = ['Verify CUDA/NVTX tracing and numeric SM/L2/DRAM counter access']
     if not batch.args.access_only:
-        batch.report['tasks'].extend(['Check device table reuse on both schedules',
+        batch.report['tasks'].extend(['Check table reuse, root isolation, idle eviction and budget reduction',
                                       'Capture strided NTT counters when access is confirmed'])
     batch.report['mode'] = 'access-only' if batch.args.access_only else 'focused'
     batch.report['timing_scopes'] = 'No baseline timing matrix in this run'
@@ -290,11 +305,13 @@ def execute(batch, archive):
             os.environ['CUDA_VISIBLE_DEVICES'] = previous_device
         batch.save()
         summary = summarize(batch.output)
+        table_checks_passed = all(status == 'PASS' for name in TABLE_CHECK_MARKERS
+                                  for status in summary[name].values())
         if batch.report['status'] == 'FOCUSED_CHECKS_RECORDED' and (
                 summary['trace'] != 'CONFIRMED' or summary['access']['status'] != 'CONFIRMED' or
                 (not batch.args.access_only and (summary['strided']['status'] != 'CONFIRMED' or
                                                  summary['timeline']['status'] != 'CONFIRMED' or
-                                                 set(summary['reuse'].values()) != {'PASS'}))):
+                                                 not table_checks_passed))):
             batch.report['status'] = 'FOCUSED_CHECKS_WITH_LIMITATIONS'
             batch.save()
         atomic_json(batch.output / 'focused-summary.json', summary)

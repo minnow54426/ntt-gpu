@@ -167,17 +167,19 @@ struct Context : std::enable_shared_from_this<Context> {
     }
     catch (...) { return false; }
   }
-  void initialize() {
+  void initialize(std::shared_ptr<DeviceNttRegistry> scoped_cache) {
     DeviceGuard guard(device);
     CHECK_CUDA(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
     context_id = current_context_id();
+    require(!scoped_cache || context_id.has_value(), "cached resident tables require a CUDA context identity");
     const TableRuntime runtime{device, stream, context_id};
     if (context_id) {
       const Device identity{device, *context_id};
       auto key = ntt_plan_key(base, identity, 1);
       if constexpr (!kUseLegacyButterfly)
         key.tables = TableConvention::OpenFheBitReversed;
-      shared_tables.emplace(device_table_registry(identity), std::move(key),
+      auto registry = scoped_cache ? std::move(scoped_cache) : device_table_registry(identity);
+      shared_tables.emplace(std::move(registry), std::move(key),
                             std::make_shared<DeviceTables>(runtime));
       if (!shared_tables->uploader()) {
         require(shared_tables->wait_for_upload(std::chrono::seconds(30)),
@@ -274,7 +276,10 @@ class Driver final : public transport::Driver {
     require(out.context == context_, "foreign CUDA event"); return out;
   }
 public:
-  Driver(PolynomialLayout p, int ordinal) : context_(std::make_shared<Context>(std::move(p), ordinal)) { context_->initialize(); }
+  Driver(PolynomialLayout p, int ordinal, std::shared_ptr<DeviceNttRegistry> scoped_cache)
+      : context_(std::make_shared<Context>(std::move(p), ordinal)) {
+    context_->initialize(std::move(scoped_cache));
+  }
   int ordinal() const override { return context_->device; }
   const PolynomialLayout &layout() const override { return context_->base; }
   size_t constant_bytes() const override {
@@ -412,8 +417,9 @@ public:
 } // namespace resident_impl
 } // namespace ntt::cuda
 
-namespace ntt::resident {
-Session make_cuda_session(const PolynomialLayout &p, int device, Limits limits) {
+namespace ntt::cuda::resident_impl {
+resident::Session make_session(const PolynomialLayout &p, int device, resident::Limits limits,
+                               std::shared_ptr<DeviceNttRegistry> cache = {}) {
   proposal::validate(p);
   proposal::require(p.domain == proposal::Domain::Coefficient && p.order == proposal::Order::Natural &&
                     p.parameters->n() <= 65536 && p.towers.size() <= 65535 && device >= 0 && limits.operations,
@@ -422,6 +428,33 @@ Session make_cuda_session(const PolynomialLayout &p, int device, Limits limits) 
       2 * (p.parameters->n() + 1) + 2), sizeof(uint64_t));
   proposal::require(constant_bytes <= limits.device_bytes && constant_bytes <= limits.host_bytes,
                     "CUDA plan exceeds resident setup budget");
-  return Session(std::make_shared<cuda::resident_impl::Driver>(p, device), limits);
+  return resident::Session(std::make_shared<Driver>(p, device, std::move(cache)), limits);
+}
+} // namespace ntt::cuda::resident_impl
+
+namespace ntt::cuda::detail {
+std::shared_ptr<proposal::DeviceNttRegistry> make_resident_ntt_cache(
+    int device, size_t device_bytes, size_t staging_bytes) {
+  proposal::require(device >= 0, "invalid resident NTT cache device");
+  DeviceGuard guard(device);
+  CHECK_CUDA(cudaFree(nullptr));
+  const auto context_id = resident_impl::current_context_id();
+  proposal::require(context_id.has_value(), "cached resident tables require a CUDA context identity");
+  return std::make_shared<proposal::DeviceNttRegistry>(proposal::Device{device, *context_id},
+      device_bytes, staging_bytes, [](const std::shared_ptr<void> &payload) noexcept {
+        return std::static_pointer_cast<resident_impl::DeviceTables>(payload)->retire();
+      });
+}
+
+resident::Session make_cached_resident_session(const proposal::PolynomialLayout &layout, int device,
+                                               std::shared_ptr<proposal::DeviceNttRegistry> cache) {
+  proposal::require(bool(cache), "missing resident NTT cache");
+  return resident_impl::make_session(layout, device, {}, std::move(cache));
+}
+} // namespace ntt::cuda::detail
+
+namespace ntt::resident {
+Session make_cuda_session(const PolynomialLayout &p, int device, Limits limits) {
+  return cuda::resident_impl::make_session(p, device, limits);
 }
 } // namespace ntt::resident

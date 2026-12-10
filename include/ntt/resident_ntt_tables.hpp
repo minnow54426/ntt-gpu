@@ -4,7 +4,19 @@
 #include "ntt/device_ntt_registry.hpp"
 #include "ntt/host_plan_cache.hpp"
 
+namespace ntt::resident {
+class Session;
+}
+
 namespace ntt::cuda::detail {
+// Experimental scope for sequential CUDA sessions in one current context.
+// Release the scope in that context after its final session finishes.
+std::shared_ptr<proposal::DeviceNttRegistry> make_resident_ntt_cache(
+    int device, size_t device_bytes, size_t staging_bytes);
+resident::Session make_cached_resident_session(
+    const proposal::PolynomialLayout &layout, int device,
+    std::shared_ptr<proposal::DeviceNttRegistry> cache);
+
 // Used by the single-threaded native probe. Counts only resident table
 // operations, excluding polynomial and key transfers.
 struct ResidentNttTableTrace {

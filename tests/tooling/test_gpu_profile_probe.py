@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 import gpu_profile_probe as probe
+from gpu_rental_batch import Batch
 
 
 def raw_csv(kernel, metrics, values):
@@ -44,6 +45,18 @@ def profile_stdout():
 
 
 class ProfileEvidenceTests(unittest.TestCase):
+    def test_old_table_archive_keeps_reuse_without_inferring_root_isolation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            name = 'device-table-reuse-group_twiddle_ct'
+            (path / 'batch.json').write_text(json.dumps(dict(stages=[dict(name=name, status='PASS')])))
+            (path / (name + '.log')).write_text(probe.REUSE_LINE + '\n')
+            summary = probe.summarize(path)
+            self.assertEqual(summary['reuse']['group_twiddle_ct'], 'PASS')
+            self.assertEqual(set(summary['root_isolation'].values()), {'UNVERIFIED'})
+            self.assertEqual(set(summary['idle_cache'].values()), {'UNVERIFIED'})
+            self.assertEqual(set(summary['budget_reduction'].values()), {'UNVERIFIED'})
+
     def test_trace_requires_named_gpu_kernel_in_named_range(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'trace.sqlite'
@@ -92,7 +105,9 @@ class ProfileEvidenceTests(unittest.TestCase):
 
 
 class FakeBatch:
-    def __init__(self, directory, *, blocked=False, access_only=False):
+    check_device_tables = Batch.check_device_tables
+
+    def __init__(self, directory, *, blocked=False, access_only=False, omit_isolation_marker=False):
         self.output = directory / 'records'
         self.build = directory / 'build'
         self.args = SimpleNamespace(
@@ -103,6 +118,7 @@ class FakeBatch:
                            gpu_execution='NOT_RUN')
         self.commands = {}
         self.blocked = blocked
+        self.omit_isolation_marker = omit_isolation_marker
 
     def save(self):
         (self.output / 'batch.json').write_text(json.dumps(self.report))
@@ -136,18 +152,20 @@ class FakeBatch:
             result = raw_csv(probe.STRIDED_KERNEL, probe.STRIDED_METRICS, [1, 2, 3, 64, 8, 50, 30])
         elif name.startswith('device-table-reuse-'):
             result = probe.REUSE_LINE + '\n'
+        elif name.startswith('device-table-root-isolation-') and not self.omit_isolation_marker:
+            result = probe.ROOT_ISOLATION_LINE + '\n'
+        elif name.startswith('device-table-idle-cache-'):
+            result = probe.IDLE_CACHE_LINE + '\n'
+        elif name.startswith('device-table-budget-reduction-'):
+            result = probe.BUDGET_REDUCTION_LINE + '\n'
         (self.output / (name + '.log')).write_text(result)
         self.report['stages'].append(dict(name=name, status=status))
         self.save()
         return result if status == 'PASS' else None
 
-    def check_device_table_reuse(self):
-        for schedule in probe.NTT_SCHEDULES:
-            self.run('device-table-reuse-' + schedule, [])
-
 
 class FocusedRunTests(unittest.TestCase):
-    def test_permission_block_keeps_both_reuse_checks_and_archives(self):
+    def test_permission_block_keeps_table_checks_and_archives(self):
         self.scenario(blocked=True, access_only=False)
 
     def test_confirmed_access_profiles_only_the_forward_strided_pass(self):
@@ -156,9 +174,13 @@ class FocusedRunTests(unittest.TestCase):
     def test_access_only_leaves_both_resident_builds_out_of_queue(self):
         self.scenario(blocked=False, access_only=True)
 
-    def scenario(self, *, blocked, access_only):
+    def test_missing_isolation_marker_leaves_reuse_and_profile_results_intact(self):
+        self.scenario(blocked=False, access_only=False, omit_isolation_marker=True)
+
+    def scenario(self, *, blocked, access_only, omit_isolation_marker=False):
         with tempfile.TemporaryDirectory() as directory:
-            batch = FakeBatch(Path(directory), blocked=blocked, access_only=access_only)
+            batch = FakeBatch(Path(directory), blocked=blocked, access_only=access_only,
+                              omit_isolation_marker=omit_isolation_marker)
             with patch.object(probe, 'check_vector', return_value=Path('/checked-vector')), \
                     patch.object(probe, 'vector_hashes', return_value={}), \
                     patch.object(probe, 'digest', return_value='input-hash'), \
@@ -170,6 +192,11 @@ class FocusedRunTests(unittest.TestCase):
             self.assertEqual(summary['trace'], 'CONFIRMED')
             self.assertEqual(summary['access']['status'], 'BLOCKED' if blocked else 'CONFIRMED')
             self.assertEqual(set(summary['reuse'].values()), {'UNVERIFIED'} if access_only else {'PASS'})
+            expected_isolation = 'UNVERIFIED' if access_only else 'FAIL' if omit_isolation_marker else 'PASS'
+            self.assertEqual(set(summary['root_isolation'].values()), {expected_isolation})
+            self.assertEqual(set(summary['idle_cache'].values()), {'UNVERIFIED'} if access_only else {'PASS'})
+            self.assertEqual(set(summary['budget_reduction'].values()),
+                             {'UNVERIFIED'} if access_only else {'PASS'})
             self.assertEqual(list(batch.commands).count('strided-counters'), int(not blocked and not access_only))
             self.assertEqual(sum(name.startswith('configure-') for name in batch.commands), 0 if access_only else 2)
             if not blocked and not access_only:
@@ -178,7 +205,8 @@ class FocusedRunTests(unittest.TestCase):
                 self.assertIn('regex:.*forward_strided_group_kernel.*', batch.commands['strided-counters'])
                 self.assertEqual(summary['strided']['launches'][0]['global_load_sectors_per_request'], 8)
                 self.assertEqual(summary['timeline']['status'], 'CONFIRMED')
-                self.assertEqual(batch.report['status'], 'FOCUSED_CHECKS_RECORDED')
+                self.assertEqual(batch.report['status'], 'FOCUSED_CHECKS_WITH_LIMITATIONS'
+                                 if omit_isolation_marker else 'FOCUSED_CHECKS_RECORDED')
             elif blocked:
                 self.assertEqual(summary['timeline']['status'], 'UNVERIFIED')
                 self.assertEqual(batch.report['status'], 'FOCUSED_CHECKS_WITH_LIMITATIONS')

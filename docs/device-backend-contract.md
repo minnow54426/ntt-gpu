@@ -336,9 +336,8 @@ Device and staging reservations have separate limits. A failed upload retains
 both until drain is confirmed. Drain returns the staging reservation.
 A table can begin retirement once uploads and readers are quiescent and
 all session leases are released. Device credits return only after the adapter
-confirms a successful free. The prototype counts payload bytes and tracks the
-decisions. Registry integration still needs CUDA event and free evidence,
-plus an eviction policy for a full cache.
+confirms a successful free. The registry counts payload bytes and tracks
+those decisions.
 
 Resident CUDA setup places its four allocations in one
 [`ResidentNttDeviceTables` owner](../include/ntt/resident_ntt_tables.hpp).
@@ -351,10 +350,27 @@ runtime entry-point API. Toolkits without that entry point use private
 device tables. A pending reader waits for setup completion before submitting
 its own stream work. The operation journal retains each context's lease
 through queued work, and setup retains its owner when a drain fails.
-The last lease starts retirement. A failed free leaves the plan charged
-in the registry. A fresh session after the last lease releases uploads
-again. Native concurrency and timing checks are queued.
+The default resident entry point retires the plan when the last lease ends.
+A failed free leaves the plan charged in the registry.
 [NVIDIA CUDA context management](https://docs.nvidia.com/cuda/archive/12.8.1/cuda-driver-api/group__CUDA__CTX.html)
+
+The experimental cache scope keeps completed tables available to later
+sessions in the same CUDA context. The registry moves an entry to the
+most-recently-used end when its last lease and reader finish. On a cache
+miss, it first checks staging capacity and whether enough idle device
+tables can be freed. It marks the selected idle plans before unlocking
+for the CUDA frees. Concurrent callers can continue using other entries.
+Only confirmed frees return credits. The scope must finish in its owning
+context after its last session drains. Native validation is queued before
+the cache becomes a production option.
+
+Lowering the device budget uses the same idle eviction order. The old
+limit stays visible while frees run. Cache hits on unselected plans can
+proceed, and new allocations and concurrent budget changes receive a
+busy error. A request below the bytes held by live work fails before
+eviction. If a free fails and the remaining charge exceeds the requested
+limit, the old limit stays in effect. Confirmed frees still return their
+credits, and failed frees stay charged.
 
 ## 7. Budget the Hybrid lifetimes
 

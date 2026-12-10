@@ -2,6 +2,7 @@
 #include "ntt/resident_conversion.hpp"
 #include "ntt/resident_ntt_tables.hpp"
 #include <atomic>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <latch>
@@ -542,6 +543,217 @@ void resident_device_table_leases() {
             "quarantined table was readmitted");
   }
 }
+
+struct IdleTablePayload {
+  unsigned retire_calls = 0;
+  bool succeeds = true;
+  std::function<void()> on_retire;
+  bool retire() noexcept {
+    ++retire_calls;
+    if (on_retire) on_retire();
+    return succeeds;
+  }
+  static bool free(const std::shared_ptr<void> &payload) noexcept {
+    return std::static_pointer_cast<IdleTablePayload>(payload)->retire();
+  }
+};
+
+void resident_device_idle_cache() {
+  using Payload = IdleTablePayload;
+  using Lease = ntt::cuda::detail::ResidentNttDeviceLease<Payload>;
+  constexpr Device device{0, 41};
+  constexpr size_t bytes = 20 * sizeof(uint64_t);
+  const NttPlanKey first{device, 8, {{17, 3}}, Encoding::CanonicalU64,
+                         TableConvention::OpenFheBitReversed, 1};
+  auto second = first;
+  auto third = first;
+  second.ordered_towers[0].psi = 5;
+  third.ordered_towers[0].psi = 7;
+  auto registry = std::make_shared<DeviceNttRegistry>(device, 2 * bytes, bytes, Payload::free);
+  const auto first_payload = std::make_shared<Payload>();
+  const auto second_payload = std::make_shared<Payload>();
+  {
+    Lease lease(registry, first, first_payload);
+    lease.finish_upload(true);
+  }
+  {
+    Lease lease(registry, second, second_payload);
+    lease.finish_upload(true);
+  }
+  {
+    Lease hit(registry, first, {});
+    check(!hit.uploader() && &hit.tables() == first_payload.get(),
+          "sequential session did not reuse the warm allocation");
+  }
+  check(registry->credits().device_bytes == 2 * bytes && registry->credits().staging_bytes == 0,
+        "idle retention charged staging or lost device credits");
+  auto wider = first;
+  wider.ordered_towers.push_back({97, 8});
+  rejects([&] { Lease miss(registry, wider, std::make_shared<Payload>()); },
+          "admitted a plan that exceeds the staging budget");
+  check(first_payload->retire_calls == 0 && second_payload->retire_calls == 0,
+        "staging rejection evicted device tables");
+
+  // Hold an eviction outside the registry lock to check racing admissions.
+  std::promise<void> retiring, allow_free;
+  auto free_allowed = allow_free.get_future().share();
+  second_payload->on_retire = [&] {
+    retiring.set_value();
+    free_allowed.wait();
+  };
+  auto eviction = std::async(std::launch::async, [&] {
+    Lease miss(registry, third, std::make_shared<Payload>());
+    check(miss.uploader(), "new key unexpectedly hit the idle cache");
+    miss.finish_upload(true);
+  });
+  if (retiring.get_future().wait_for(5s) != std::future_status::ready) {
+    allow_free.set_value();
+    eviction.get();
+    check(false, "eviction never reached the oldest table");
+  }
+  try {
+    check(registry->credits().device_bytes == 2 * bytes,
+          "in-progress free returned device credits");
+    rejects([&] { Lease racing(registry, second, second_payload); },
+            "a racing client rejoined the evicting table");
+    Lease hit(registry, first, {});
+    check(&hit.tables() == first_payload.get(), "LRU eviction selected the recently used entry");
+  } catch (...) {
+    allow_free.set_value();
+    throw;
+  }
+  allow_free.set_value();
+  eviction.get();
+  check(second_payload->retire_calls == 1 && first_payload->retire_calls == 0,
+        "pressure did not retire exactly the least-recently-used table");
+
+  // The live first plan and a queued reader of the third prevent eviction.
+  const auto pinned = registry->acquire(third);
+  registry->pin_reader(pinned.generation);
+  registry->release_lease(pinned.generation);
+  {
+    Lease active(registry, first, {});
+    rejects([&] { Lease miss(registry, second, std::make_shared<Payload>()); },
+            "pressure evicted a table with a live session or reader");
+  }
+  check(first_payload->retire_calls == 0, "busy admission partially evicted the cache");
+  registry->finish_reader(pinned.generation);
+
+  // An ambiguous free keeps its device credit charged and cannot serve a hit.
+  first_payload->succeeds = false;
+  rejects([&] { Lease miss(registry, second, std::make_shared<Payload>()); },
+          "admission counted an unsuccessful free");
+  check(first_payload->retire_calls == 1 && registry->credits().device_bytes == 2 * bytes,
+        "ambiguous free returned its device credit");
+  rejects([&] { Lease hit(registry, first, first_payload); },
+          "failed eviction reused an ambiguous allocation");
+}
+
+void device_budget_reduction_and_multiple_eviction() {
+  using Payload = IdleTablePayload;
+  using Lease = ntt::cuda::detail::ResidentNttDeviceLease<Payload>;
+  constexpr size_t bytes = 20 * sizeof(uint64_t);
+  const auto first = key();
+  const auto registry = std::make_shared<DeviceNttRegistry>(first.device, 4 * bytes, 2 * bytes, Payload::free);
+  const auto first_payload = std::make_shared<Payload>();
+  auto live = std::make_unique<Lease>(registry, first, first_payload);
+  live->finish_upload(true);
+  const auto fill_idle = [&](uint32_t revision) {
+    auto payload = std::make_shared<Payload>();
+    Lease lease(registry, key(revision), payload);
+    lease.finish_upload(true);
+    return payload;
+  };
+  const auto second = fill_idle(2);
+  const auto third = fill_idle(3);
+  const auto fourth = fill_idle(4);
+
+  rejects([&] { registry->set_device_budget(0); }, "shrank the limit below a live table");
+  check(registry->device_budget() == 4 * bytes && registry->credits().device_bytes == 4 * bytes &&
+            second->retire_calls == 0 && third->retire_calls == 0 && fourth->retire_calls == 0,
+        "impossible budget reduction partially evicted idle tables");
+
+  std::vector<unsigned> retirement_order;
+  retirement_order.reserve(4);
+  std::promise<void> retiring, allow_free;
+  auto free_allowed = allow_free.get_future().share();
+  second->on_retire = [&] {
+    retirement_order.push_back(2);
+    retiring.set_value();
+    free_allowed.wait_for(5s);
+  };
+  third->on_retire = [&] { retirement_order.push_back(3); };
+  fourth->on_retire = [&] { retirement_order.push_back(4); };
+  first_payload->on_retire = [&] { retirement_order.push_back(1); };
+  auto shrink = std::async(std::launch::async, [&] { registry->set_device_budget(2 * bytes); });
+  if (retiring.get_future().wait_for(5s) != std::future_status::ready) {
+    allow_free.set_value();
+    shrink.get();
+    check(false, "budget reduction never reached the oldest table");
+  }
+  try {
+    check(registry->device_budget() == 4 * bytes && registry->credits().device_bytes == 4 * bytes,
+          "budget reduction published early while the first free was pending");
+    Lease hit(registry, key(4), {});
+    check(&hit.tables() == fourth.get(), "budget reduction blocked an unaffected cache hit");
+    rejects([&] { Lease hit(registry, key(3), {}); }, "reader joined a reserved eviction victim");
+    rejects([&] { Lease miss(registry, key(5), std::make_shared<Payload>()); },
+            "new allocation raced the budget reduction");
+    rejects([&] { registry->set_device_budget(8 * bytes); }, "overlapping budget changes were admitted");
+  } catch (...) {
+    allow_free.set_value();
+    throw;
+  }
+  allow_free.set_value();
+  shrink.get();
+  check(registry->device_budget() == 2 * bytes && registry->credits().device_bytes == 2 * bytes &&
+            retirement_order == std::vector<unsigned>{2, 3},
+        "budget reduction did not retire the two oldest idle tables");
+
+  auto larger = key(5);
+  larger.ordered_towers.push_back({97, 8});
+  rejects([&] { Lease miss(registry, larger, std::make_shared<Payload>()); },
+          "large allocation took credits from a live table");
+  check(fourth->retire_calls == 0, "infeasible large allocation evicted its only idle candidate");
+  live.reset();
+  Lease larger_lease(registry, larger, std::make_shared<Payload>());
+  check(larger_lease.uploader() && registry->credits().device_bytes == 2 * bytes &&
+            registry->credits().staging_bytes == 2 * bytes &&
+            retirement_order == std::vector<unsigned>{2, 3, 4, 1},
+        "large allocation did not evict multiple idle tables in LRU order");
+  larger_lease.finish_upload(true);
+  registry->set_device_budget(3 * bytes);
+  check(registry->device_budget() == 3 * bytes && registry->credits().staging_bytes == 0,
+        "increasing the device budget disturbed a completed upload");
+}
+
+void device_budget_reduction_with_failed_free() {
+  using Payload = IdleTablePayload;
+  using Lease = ntt::cuda::detail::ResidentNttDeviceLease<Payload>;
+  constexpr size_t bytes = 20 * sizeof(uint64_t);
+  const auto registry = std::make_shared<DeviceNttRegistry>(key().device, 3 * bytes, bytes, Payload::free);
+  Lease live(registry, key(), std::make_shared<Payload>());
+  live.finish_upload(true);
+  const auto freed = std::make_shared<Payload>();
+  const auto failed = std::make_shared<Payload>();
+  failed->succeeds = false;
+  {
+    Lease first(registry, key(2), freed);
+    first.finish_upload(true);
+  }
+  {
+    Lease second(registry, key(3), failed);
+    second.finish_upload(true);
+  }
+  rejects([&] { registry->set_device_budget(bytes); }, "partial free committed the reduced budget");
+  check(registry->device_budget() == 3 * bytes && registry->credits().device_bytes == 2 * bytes &&
+            freed->retire_calls == 1 && failed->retire_calls == 1,
+        "failed reduction lost the old limit or miscounted confirmed frees");
+  rejects([&] { Lease hit(registry, key(3), {}); }, "ambiguous free was acquired after budget rollback");
+  Lease retry(registry, key(4), std::make_shared<Payload>());
+  check(retry.uploader(), "confirmed free did not return credit under the old budget");
+  retry.finish_upload(true);
+}
 } // namespace
 int main() {
   try {
@@ -551,6 +763,9 @@ int main() {
     resident_ntt_cache_reuse(); resident_ntt_setup_lifetime();
     resident_device_table_owner();
     resident_device_table_leases();
+    resident_device_idle_cache();
+    device_budget_reduction_and_multiple_eviction();
+    device_budget_reduction_with_failed_free();
     std::cout << "HOST PLAN CACHE PASS: " << checks.load()
               << " checks; CPU tables only, no CUDA upload or GPU execution\n";
     return 0;

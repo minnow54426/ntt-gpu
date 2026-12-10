@@ -263,11 +263,15 @@ class Batch:
         if self.report.get('telemetry') == 'CAPTURED' and len((self.output / 'clocks.csv').read_text().splitlines()) < 2:
             self.report['telemetry'] = 'FAILED: no telemetry samples'
 
-    def check_device_table_reuse(self):
+    def check_device_tables(self):
+        from gpu_profile_probe import TABLE_CHECK_MARKERS
+
         for schedule in dict.fromkeys(ORDER):
             binary = self.build / schedule / 'ntt_resident_cuda_tests'
-            self.run(f'device-table-reuse-{schedule}', [binary, '--table-reuse'],
-                     optional=True, limit=60)
+            for name in TABLE_CHECK_MARKERS:
+                case = name.replace('_', '-')
+                self.run(f'device-table-{case}-{schedule}', [binary, f'--table-{case}'],
+                         optional=True, limit=60)
 
     def repeat(self, scope='chain', towers=3, bits=60):
         optional = scope == 'gpu-public'
@@ -425,7 +429,7 @@ class Batch:
             if self.args.mode == 'gpu':
                 self.report['gpu_execution'] = 'EXACT_TESTS_AND_SANITIZERS_PASS'
                 if self.args.extended_probes:
-                    self.check_device_table_reuse()
+                    self.check_device_tables()
                 self.repeat()
                 if self.args.extended_probes:
                     for bits in PUBLIC_REPEAT_BITS:

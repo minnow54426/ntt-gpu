@@ -144,8 +144,8 @@ wheel installed in an isolated Python environment built both schedules.
 
 - [x] Checked the November 24 AutoDL RTX 4080 SUPER instance.
 - [x] Checked the December 5 AutoDL RTX 4080 SUPER instance.
+- [x] Checked the [December 9 AutoDL RTX 4080 SUPER instance](journal/2026-12-09.md).
 
-That instance allowed a real CUDA/NVTX trace and blocked SM/L2/DRAM counters.
 Repeat these probes **before the long batch on each new instance**:
 
 1. Save the instance identity, GPU, driver, CUDA, `nsys --version` and
@@ -157,14 +157,28 @@ Repeat these probes **before the long batch on each new instance**:
 4. Save commands, logs, reports and permission errors. Record tracing and
    counters separately as confirmed, blocked or unverified.
 
-Both probes captured CUDA/NVTX activity and returned `ERR_NVGPUCTRPERM`
-for hardware counters. Repeat the check on each instance.
+The December 5 and December 9 probes captured CUDA/NVTX activity and
+returned `ERR_NVGPUCTRPERM` for SM, L2 and DRAM counters.
 Container root alone does not grant host counters; see
 [NVIDIA's permission guidance](https://developer.nvidia.com/nvidia-development-tools-solutions-err_nvgpuctrperm-permission-issue-performance-counters).
 Blocked counters do not prevent independent correctness, timing or working
 timeline capture. The batch's later profiles do not replace this early probe.
 
-### Run only the reuse and D14 profiling checks
+### Confirm the offer before booking
+
+Ask the provider whether the specific RTX 4080 SUPER Linux offer permits
+Nsight Compute to collect numeric SM, L2, and DRAM counters from the
+paying customer's session. Ask what host, instance type, and image the
+confirmation applies to. An instance with verified access is the target
+for D14. [NVIDIA counter permission guidance](https://developer.nvidia.com/nvidia-development-tools-solutions-err_nvgpuctrperm-nsightcompute)
+
+AutoDL documents Docker-based instances and a separate bare-metal option
+through support. Vast documents GPU VMs with guest-level system control.
+These are routes to ask about. Confirm the exact offer and repeat
+`--access-only` on the booked instance to verify numeric access.
+[AutoDL instance documentation](https://backup.autodl.com/docs/env/) · [Vast GPU VM documentation](https://github.com/vast-ai/docs/blob/main/linux-virtual-machines.mdx)
+
+### Run the table checks and D14 profiling
 
 On the selected RTX 4080 SUPER, use a clean checkout and the prepared
 N=65,536, three-tower, 60-bit vector and its hash manifest. With CMake,
@@ -180,8 +194,18 @@ python3 scripts/gpu_rental_batch.py --mode gpu --focused \
 
 The command validates a small CUDA workload, checks that its GPU kernel
 appears inside the NVTX range, and checks for numeric SM, L2 and DRAM
-counters. It builds the two reuse probes after that access check. When
-counter access succeeds, it also captures a CUDA/NVTX timeline for the
+counters. It then runs four table checks for each schedule. The
+`--table-reuse` case expects one upload and no frees until the last
+session ends. The `--table-root-isolation` case expects two uploads,
+four frees after the first session ends and eight frees in total. The
+`--table-idle-cache` case runs five exact forward transforms across
+sequential sessions with a two-plan cache. It expects three uploads,
+four frees from eviction, and twelve total frees after dropping the cache.
+The `--table-budget-reduction` case keeps one session active, rejects an
+unreachable zero-byte limit, then shrinks from three plans to one. It
+requires eight frees during the reduction, an exact result from the live
+session, and twelve total frees after dropping the cache.
+When counter access succeeds, the batch also captures a CUDA/NVTX timeline for the
 prepared workload and collects counters for the group-twiddle forward
 strided pass. The timeline summary counts actual launches in the sample
 ranges and sums their kernel durations. For a standalone access check, replace `--focused` with
@@ -194,7 +218,10 @@ to validate the accepted timing records alongside the new capture. The
 report matches the card model, compute capability and exact vector hash,
 and identifies changes in source revision, instance or driver. It keeps
 GPU-event and public-call timings separate. The report indicates whether
-the workload trace and strided counters are ready for review.
+the workload trace and strided counters are ready for review. The
+`reuse`, `root_isolation`, `idle_cache` and `budget_reduction` fields report
+each schedule independently. Older archives report `UNVERIFIED` for
+missing table checks.
 `BLOCKED` indicates a profiler permission error. `UNVERIFIED` covers
 missing, incomplete or invalid evidence. A focused run leaves the
 existing correctness and timing matrix available through the full queue.

@@ -241,7 +241,24 @@ reports unsuccessful frees to its caller. Offline tests cover failures
 at each allocation, upload and synchronization step. The device registry
 now shares owners across overlapping sessions in one CUDA context. The
 last lease attempts retirement and credits return after a successful free.
-Retaining idle device tables and validating on hardware remain follow-ups.
+The [December 9 native run](journal/2026-12-09.md) verified one shared
+upload and retirement after the last session for both NTT schedules. An
+additional changed-root case passed on the host transport and awaits
+native verification.
+
+December 9 also adds an opt-in, context-scoped device cache. Sequential
+sessions can reuse completed uploads within the scope. Under device
+memory pressure the cache selects the least-recently-used idle plans.
+Live leases, queued readers, and unresolved uploads keep their storage.
+A failed free leaves the plan unavailable and its device credit charged.
+The default resident entry point still retires tables when the last
+lease ends. Native cache validation and production deployment of the
+policy remain open.
+
+December 10 adds a scoped device-budget change. Host tests lower the
+limit with an active lease, reclaim multiple idle plans in LRU order,
+and verify the old limit when a free fails. The focused native batch also
+checks that a live transform stays exact while two other plans are freed.
 
 A plan contains reusable tables for an operation. Identify it with every
 parameter that affects its values. Allow only one pending upload per plan,
