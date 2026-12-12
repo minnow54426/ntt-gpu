@@ -140,11 +140,15 @@ def analyze(records):
     observed = [(run['n'], run['towers'], run['prime_bits'], run['order'], run['scope']) for run in record['runs']]
     if observed != expected:
         raise ValueError('incomplete or reordered same-host matrix')
+    statuses = {stage['name']: stage['status'] for stage in batch['stages']}
     cpu_build = None
     results = {}
     for run in record['runs']:
         n, k, bits, scope = run['n'], run['towers'], run['prime_bits'], run['scope']
         cell = f'n{n}-k{k}-b{bits}'
+        name = f"same-host-{cell}-{run['order']}-{scope}"
+        if run['log'] != name + '.log' or statuses.get(name) != 'PASS':
+            raise ValueError('missing or misidentified same-host measurement pass')
         path = record_file(records, run['log'])
         vector = records / 'paired' / SCHEDULE / vector_name(n, k, bits)
         if digest(path) != run['sha256'] or digest(vector) != run['vector_sha256']:

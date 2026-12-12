@@ -2,7 +2,7 @@
 // Negacyclic NTT over Z_q[x]/(x^N + 1), the transform FHE ciphertext
 // arithmetic runs on (and ZK provers reuse for polynomial multiplication).
 //
-// Convention (pinned here; the Python oracle and the future CUDA backend must
+// Convention (pinned here; the Python oracle and the CUDA backend must
 // match it exactly):
 //
 //   psi  = primitive 2N-th root of unity mod q  (validated: psi^N == -1)
@@ -46,7 +46,7 @@
 #include <string>
 #include <vector>
 
-#include "ntt/mod_arith.hpp"
+#include "ntt/param_gen.hpp"
 
 namespace ntt {
 
@@ -55,24 +55,9 @@ public:
   // n: power-of-two transform length; q: prime with (2n) | (q-1);
   // psi: element of order exactly 2n mod q (psi^n == q-1).
   NegacyclicNtt(uint64_t n, uint64_t q, uint64_t psi) : n_(n), q_(q), psi_(psi) {
-    // Stage len pairs wire i with i + len/2, so n must be a power of two.
-    if (n < 2 || (n & (n - 1)) != 0)
-      throw std::invalid_argument("n must be a power of two >= 2");
-    // The prime must contain a wheel of size 2n: its multiplicative group
-    // has q-1 elements, so a primitive 2n-th root of unity exists only if
-    // (2n) | (q-1). Real parameter sets pick limb primes to satisfy this at
-    // n = 2^16..2^18; the vector generator does the picking here.
-    if (q < 2 || (q - 1) % (2 * n) != 0)
-      throw std::invalid_argument("q must be prime with (2n) | (q-1)");
-    // psi^n must be -1: halfway around the wheel is minus. This one fact
-    // is why the odd powers of psi are exactly the roots of x^n+1 (where
-    // the negacyclic world plugs in) and why butterflies have +/- wings.
-    if (pow_mod(psi, n, q) != q - 1)
-      throw std::invalid_argument("psi^n != -1 mod q (psi must have order 2n)");
-    // q > n keeps n invertible mod q; the inverse transform scales by n^-1.
-    if (q <= n)
-      throw std::invalid_argument("require q > n for N^-1 to exist");
-
+    // For power-of-two N, psi^N = -1 gives order 2N. Fermat inversion
+    // additionally requires that q is prime.
+    detail::validate_root(n, q, psi);
     n_inv_ = inv_mod(n_ % q_, q_);
     // Inverse root for the backward sweep's ladder constants and strides.
     psi_inv_ = inv_mod(psi_, q_);
@@ -94,7 +79,7 @@ public:
   // w = (psi^(n/d))^j = omega^(j·n/2d), the plain cyclic stride in
   // disguise. The first pair of each block has w = 1: free.
   void forward(std::vector<uint64_t> &values) const {
-    check_size(values);
+    check_values(values);
     for (uint64_t stage_pair_distance = n_ / 2; stage_pair_distance >= 1;
          stage_pair_distance >>= 1) {
       const uint64_t ladder_twiddle = pow_mod(psi_, stage_pair_distance, q_);
@@ -128,7 +113,7 @@ public:
   // Bit-reversed values in, natural coefficients out: no bit-reversal
   // pass exists anywhere in this class.
   void inverse(std::vector<uint64_t> &values) const {
-    check_size(values);
+    check_values(values);
     for (uint64_t stage_pair_distance = 1; stage_pair_distance <= n_ / 2;
          stage_pair_distance <<= 1) {
       const uint64_t inverse_ladder_twiddle =
@@ -158,10 +143,13 @@ public:
   }
 
 private:
-  void check_size(const std::vector<uint64_t> &values) const {
+  void check_values(const std::vector<uint64_t> &values) const {
     if (values.size() != n_)
       throw std::length_error("vector size " + std::to_string(values.size()) +
                               " != n " + std::to_string(n_));
+    for (uint64_t value : values)
+      if (value >= q_)
+        throw std::invalid_argument("NTT requires canonical residues");
   }
 
   // --- the problem shape (identical for every kind of NTT) -------------

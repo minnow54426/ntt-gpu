@@ -10,23 +10,15 @@ record its results separately.
 |---|---|
 | November 24 Ada run | NTT, resident conversion and reference replay passed native checks; CUDA/NVTX tracing worked |
 | December 1 RTX 4080 run | Frozen `cd3b2f2` passed native NTT, conversion and Hybrid on both schedules, all sanitizer checks, and paired rotation timing |
-| Hardware counters | The November 24 and December 1 instances returned `ERR_NVGPUCTRPERM`. Nsight Systems captured both sessions |
-| D11/P2 | Refreshed RTX 4080 SUPER validation and counter acceptance remain open |
+| December 5 RTX 4080 SUPER | Both schedules passed the D11–D13 baseline on `af28e38`, including 56 sanitizer commands in total |
+| December 9 RTX 4080 SUPER | Overlapping sessions shared one upload on each schedule at `d0f0554` |
+| D14/P2 | The two December SUPER runs captured CUDA/NVTX traces but returned `ERR_NVGPUCTRPERM` for counters. The bottleneck decision remains open |
 
-Keep results tied to their source revision and exact card. See the
-[paired Ada analysis](paired-ntt-native-analysis.md#what-changed-in-the-november-24-ada-results)
-for measured results. This page is the current procedure; older journals are
-dated records.
-
-The [December 1 results](paired-ntt-native-analysis.md#december-1-rtx-4080-results)
-use a standard RTX 4080. Keep them separate from the RTX 4080 SUPER timings.
-
-The [November 29 handoff](journal/2026-11-29.md) freezes source `cd3b2f2`,
-including the [21-case Hybrid parameter gate](openfhe-hybrid-operation-graph.md#broader-offline-parameter-checks).
-Its matching offline builds, checked inputs, fresh source restore and complete
-batch plan are verified. Use the manifest's frozen revision for this batch;
-later commits do not change it. The December 1 run used the same frozen
-source in a handoff targeting the standard RTX 4080.
+See the [paired results](paired-ntt-native-analysis.md) for the scope of each
+measurement. The [November 29 handoff](journal/2026-11-29.md) belongs to the
+December 1 RTX 4080 run. Prepare a fresh handoff from the revision under test
+for the next rental. Confirm counter access with the provider first, then
+verify it on that exact instance.
 
 ## Commands to prepare before provisioning
 
@@ -243,8 +235,11 @@ The plan validates all inputs and prints `gpu_command_for_later`. It includes
 rotation timing, extended repeats and deferred local analysis. Set fresh,
 disjoint `--build-dir` and `--output-dir` paths as needed.
 
-After the profiling-access check above, run the planned command. The equivalent
-full batch invocation from the clean checkout is:
+The focused and full commands each run the access probe before collecting
+longer workloads. Use access-only for a separate permission check. If counters
+are blocked, preserve the errors and continue independent tests. Keep D14 open.
+
+Run the full batch from a clean checkout when a new baseline is needed.
 
 ```sh
 python3 scripts/gpu_rental_batch.py --mode gpu \
@@ -296,6 +291,8 @@ requires zero frees at that point, and requires four successful frees after
 the last session and completion handle release. A private-table fallback
 fails the reuse probe. The batch retains the status and
 `device-table-reuse-<schedule>.log` and continues independent profiling.
+The extended and focused queues also run the changed-root, idle-cache and
+budget-reduction tests on each schedule. Inspect each result independently.
 
 Each schedule has 32 matrix measurement jobs. Complete the same inputs,
 primes, roots, seed and timing scopes before comparing versions. The default
@@ -404,8 +401,8 @@ before timing, retain failures, and stop dependent work when a required gate
 fails. Export and verify the archive before ending billing.
 
 Choose the next optimization from the recorded operation costs. The
-[roadmap](openfhe-integration-plan.md) owns phase status; this procedure does
-not advance D11/P2.
+[roadmap](openfhe-integration-plan.md) tracks D14/P2 and the evidence needed
+to advance it.
 
 ## Evidence to close D11 through D15
 

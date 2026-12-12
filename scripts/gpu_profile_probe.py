@@ -6,6 +6,7 @@ import csv
 import json
 import math
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -84,6 +85,16 @@ def completed_profile(text):
 
 def counter_launches(text, kernel, metrics):
     """Accept complete finite counters on individual matching launches."""
+    # NCU can include the return type, namespace and argument list.
+    name_pattern = re.compile(
+        r'(?:void\s+)?(?:(?:\w+|\(anonymous namespace\)|<unnamed>)::)*'
+        + re.escape(kernel) + r'(?:\s*\(.*\))?')
+    def parse_number(raw):
+        raw = raw.strip()
+        if not re.fullmatch(r'(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[Ee][+-]?\d+)?', raw):
+            raise ValueError('invalid numeric counter')
+        return float(raw.replace(',', ''))
+
     launches = {}
     header = None
     for fields in csv.reader(text.splitlines()):
@@ -93,7 +104,7 @@ def counter_launches(text, kernel, metrics):
         if header is None or len(fields) != len(header):
             continue
         row = dict(zip(header, fields))
-        if not row['ID'].isdigit() or kernel not in row['Kernel Name']:
+        if not row['ID'].isdigit() or not name_pattern.fullmatch(row['Kernel Name'].strip()):
             continue
         key = tuple(row.get(name, '') for name in ('Process ID', 'ID', 'Kernel Name'))
         values = launches.setdefault(key, {})
@@ -104,7 +115,7 @@ def counter_launches(text, kernel, metrics):
     result = []
     for (_, launch_id, name), values in launches.items():
         try:
-            numbers = {metric: float(values[metric].replace(',', '')) for metric in metrics}
+            numbers = {metric: parse_number(values[metric]) for metric in metrics}
         except (KeyError, ValueError):
             continue
         if (all(math.isfinite(value) and value >= 0 for value in numbers.values()) and
@@ -137,11 +148,11 @@ def summarize(directory):
             launches = counter_launches(log(name + '-csv'), kernel, metrics)
         return dict(status='CONFIRMED' if launches else 'UNVERIFIED', launches=launches)
 
-    trace = (outcomes.get('access-trace-export') == 'PASS' and
+    trace = (outcomes.get('access-trace') == outcomes.get('access-trace-export') == 'PASS' and
              'PROFILE_PROBE_EXACT' in log('access-trace').splitlines() and
              trace_has_gpu_range(directory / 'access-trace.sqlite'))
     timeline = {}
-    if (outcomes.get('strided-trace-export') == 'PASS' and
+    if (outcomes.get('strided-trace') == outcomes.get('strided-trace-export') == 'PASS' and
             completed_profile(log('strided-trace'))):
         timeline = trace_kernels(directory / 'strided-trace.sqlite', 'ntt.sample')
 
@@ -196,6 +207,8 @@ def compare_baseline(focused, baseline):
         baseline_forward_timings=relevant if comparable else [],
         ready_for_bottleneck_review=bool(
             comparable and
+            focused.get('trace') == 'CONFIRMED' and
+            focused.get('access', {}).get('status') == 'CONFIRMED' and
             focused['strided']['status'] == focused['timeline']['status'] == 'CONFIRMED'),
     )
 
@@ -203,7 +216,7 @@ def compare_baseline(focused, baseline):
 def capture_counters(batch, name, kernel, metrics, workload, selectors=()):
     base = batch.output / name
     if batch.run(name, ['ncu', '--kernel-name-base', 'function', '--kernel-name',
-                        'regex:.*' + kernel + '.*', '--launch-count', '1',
+                        kernel, '--launch-count', '1',
                         '--metrics', ','.join(metrics), *selectors, '--export', base, *workload],
                  optional=True, limit=120) is not None:
         batch.run(name + '-csv', ['ncu', '--import', base.with_suffix('.ncu-rep'),

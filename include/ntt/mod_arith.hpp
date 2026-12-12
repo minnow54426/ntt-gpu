@@ -80,9 +80,9 @@ NTT_HD uint64_t pow_mod(uint64_t a, uint64_t e, uint64_t q) {
 // and plenty fast for setup-time use (twiddles, N^-1, psi^-1); the data
 // path never inverts anything.
 NTT_HD uint64_t inv_mod(uint64_t x, uint64_t q) {
-  if (x % q == 0) {
+  if (q < 2 || x % q == 0) {
 #ifndef __CUDA_ARCH__ // exceptions do not exist in device code; the
-    throw std::invalid_argument("inv_mod: zero input"); // data path never
+    throw std::invalid_argument("inv_mod: invalid modulus or zero input"); // data path never
 #else                                                   // inverts anyway
     return 0;
 #endif

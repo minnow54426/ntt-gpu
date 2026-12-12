@@ -156,8 +156,9 @@ own session; user-supplied structs are not authority. Constructor unwinding uses
 RAII, each runtime call uses the owning device guard, and `close()` drains and
 reports errors. Destructors do not throw. The [D5 raw-Impl cleanup gap](cuda-buffer-dataflow.md#open-ownership-and-integration-issues)
 is a release blocker tracked as B02, not a fix delivered by this ADR.
-Subsequent [offline preparation](offline-gpu-preparation.md) repairs baseline
-ownership in source and compiles it; B02's native fault verification stays open.
+Subsequent [offline preparation](offline-gpu-preparation.md) repaired baseline
+ownership. The [December 5 run](journal/2026-12-05.md) verified pre-call
+injection and normal cleanup. Actual driver and context loss remain open.
 
 Do not automatically call `cudaDeviceReset` to recover a session in a shared
 process: it can invalidate allocations owned by other users of the device.

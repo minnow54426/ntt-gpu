@@ -118,7 +118,7 @@ class SameHostTests(unittest.TestCase):
                 comparison.collect(batch)
 
     def test_revalidate_rejects_mixed_or_damaged_records_even_with_rehashed_logs(self):
-        mutations = ('source', 'order', 'missing', 'hash', 'path', 'vector', 'gate', 'seed',
+        mutations = ('source', 'order', 'missing', 'reuse', 'failed-stage', 'hash', 'path', 'vector', 'gate', 'seed',
                      'root', 'simulation', 'profile', 'scope', 'schedule', 'device', 'cpu-build', 'counts', 'summary', 'zero')
         for mutation in mutations:
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
@@ -133,6 +133,13 @@ class SameHostTests(unittest.TestCase):
                     record['runs'].reverse()
                 elif mutation == 'missing':
                     record['runs'].pop()
+                elif mutation == 'reuse':
+                    first, second = record['runs'][2:4]
+                    (root / second['log']).unlink()
+                    second.update(log=first['log'], sha256=first['sha256'])
+                elif mutation == 'failed-stage':
+                    batch.report['stages'][-1]['status'] = 'FAIL'
+                    batch.save()
                 elif mutation == 'hash':
                     (root / record['runs'][0]['log']).write_text('corrupt')
                 elif mutation == 'path':

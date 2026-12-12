@@ -328,24 +328,14 @@
         </div>
         <div class="coef-label">thread (a cook) → inside a block (a station, with its private counter) → blocks tile the grid (x = tile, y = limb) → all inside one GPU around one warehouse</div>
         <details class="deep-dive">
-          <summary>Optional: RTX 4090 and RTX 5090 capacity estimates</summary>
-        <div class="matrix-scroll" tabindex="0" role="region" aria-label="Scrollable table"><table class="vocab wrap1" style="margin-top:18px;">
-          <tr><th>the picture, counted · for both rentable cards</th><th>RTX 4090</th><th>RTX 5090</th></tr>
-          <tr><td>station groups (SMs)</td><td>128</td><td>170</td></tr>
-          <tr><td>cooks in flight (resident threads)</td><td>196,608</td><td>261,120</td></tr>
-          <tr><td>our 256-cook stations, resident at once</td><td>768</td><td>1,020</td></tr>
-          <tr><td>max cooks per block / per station</td><td>1,024 / 1,536</td><td>1,024 / 1,536</td></tr>
-          <tr><td>counter (shared) per block · per station</td><td>48 KB · ~100 KB</td><td>48 KB · ~100 KB</td></tr>
-          <tr><td>warehouse (VRAM)</td><td>24 GB GDDR6X</td><td>32 GB GDDR7</td></tr>
-          <tr><td>pipe <b>into</b> the chip — VRAM bandwidth</td><td>≈ 1.0 TB/s</td><td>≈ 1.8 TB/s</td></tr>
-          <tr><td>traffic <b>inside</b> the chip — shared, aggregate</td><td>≈ 40 TB/s</td><td>≈ 50 TB/s</td></tr>
-        </table></div>
-        <div class="coef-label" style="text-align:left; line-height:1.8;">The table estimates that shared memory inside the chip can move data much faster than external VRAM. This motivates reusing a loaded group across stages. The shared-memory figures are rough estimates from per-processor capacity, processor count and boost clock; they are not measurements of these kernels.</div>
-        <pre class="code" style="box-shadow:none; margin:10px 0;"><span class="c">// the first rows are one multiplication chain — the table explains itself:</span>
-4090:   128 SMs × 1,536 threads/SM = <b>196,608 in flight</b> ÷ 256 (our T) = <b>768 of our blocks resident</b>
-5090:   170 SMs × 1,536            = <b>261,120</b>           ÷ 256           = <b>1,020</b></pre>
-        <div class="coef-label" style="text-align:left;">These are thread-limit ceilings, not measured occupancy. Registers, shared memory, and block limits can reduce residency. At 40 limbs each pass launches 10,240 blocks; the scheduler runs them as resources become available.</div>
-        <div class="w-note">At N = 65,536 with 3 limbs, each pass launches 256 × 3 = <b>768 blocks</b>. How many stay resident at once depends on threads, registers, shared memory, and the device's block limits; measure it instead of assuming one wave.</div>
+          <summary>How many blocks can the RTX 4080 SUPER keep resident?</summary>
+          <p>A resident block has a place on an SM. Each SM can hold at most 1,536 threads.
+          At 256 threads per block, that allows up to six blocks per SM. The 80 SMs
+          together can therefore hold up to <strong>480 blocks</strong> or 122,880 threads.</p>
+          <p>For N = 65,536 and three prime towers, one pass launches 256 × 3 = 768 blocks.
+          Some blocks must wait. Registers and shared memory can lower the 480-block ceiling.
+          See the <a href="rtx-4080-super.md#worked-example-with-256-threads">register example</a>
+          for the difference between 32 and 64 registers per thread.</p>
         </details>
       </div>
     </section>
@@ -701,7 +691,7 @@ forward_contiguous_tile_kernel&lt;&lt;&lt;<span class="f">dim3</span>(n/<span cl
     <section id="s9" class="reveal">
       <div class="sec-head"><div class="sec-num">09</div><h2>Current baseline and next optimizations</h2></div>
       <p>The CPU simulator checks shared stage logic, while native tests check actual CUDA results and execution. The current modular multiplication first forms the full product in a wider integer type, then takes its remainder modulo q. Its device instruction cost needs profiling; it is not one native 128-bit divide instruction.</p>
-      <p>The <a href="batch40-native-analysis.md">temporary Ada results</a> establish the tested baseline. Candidate improvements include division-free Shoup/Barrett arithmetic, coalesced loads and more register work. Test and measure each change separately.</p>
+      <p>The <a href="paired-ntt-native-analysis.md">RTX 4080 SUPER measurements</a> show why the kernel and the full public call need separate timers. Candidate improvements include division-free Shoup/Barrett arithmetic, coalesced loads and more register work. Test and measure each change separately.</p>
       <p class="dim">The refreshed RTX 4080 SUPER build still needs native correctness, sanitizer and profiling checks.</p>
     </section>
 

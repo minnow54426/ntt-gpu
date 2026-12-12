@@ -194,12 +194,14 @@ int cmd_bench(int argc, char **argv) {
   uint32_t minimum_size_exponent = 16;
   uint32_t maximum_size_exponent = 16;
   uint64_t limb_count = 3;
+  if (argc != 2 && argc != 4 && argc != 5)
+    throw std::invalid_argument("usage: bench [min_exponent max_exponent [limbs]]");
   if (argc >= 4) {
-    minimum_size_exponent = static_cast<uint32_t>(std::stoul(argv[2]));
-    maximum_size_exponent = static_cast<uint32_t>(std::stoul(argv[3]));
+    minimum_size_exponent = ntt::parse_unsigned<uint32_t>(argv[2]);
+    maximum_size_exponent = ntt::parse_unsigned<uint32_t>(argv[3]);
   }
   if (argc >= 5)
-    limb_count = std::stoul(argv[4]);
+    limb_count = ntt::parse_unsigned(argv[4]);
   ntt::cuda::run_bench(minimum_size_exponent, maximum_size_exponent, limb_count,
                        std::cout);
   return 0;
@@ -215,8 +217,8 @@ int main(int argc, char **argv) {
         throw std::invalid_argument("usage: bench-jsonl|gpu-bench-jsonl|events-jsonl <parameter-vector> [warmups samples]");
       const auto parameters = ntt::read_vector_file(argv[2]);
       ntt::cuda::run_bench_samples(parameters.n, parameters.q, parameters.psi,
-          argc == 5 ? std::stoul(argv[3]) : 5,
-          argc == 5 ? std::stoul(argv[4]) : 100, std::cout,
+          argc == 5 ? ntt::parse_unsigned(argv[3]) : 5,
+          argc == 5 ? ntt::parse_unsigned(argv[4]) : 100, std::cout,
           *benchmark_mode);
       return 0;
     }

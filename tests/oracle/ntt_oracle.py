@@ -39,8 +39,11 @@ def is_prime(n: int) -> bool:
 
 def find_primes(n: int, count: int, bits: int = 46) -> list:
     """Find `count` primes q where (2n) divides q-1 in the requested range."""
+    if n < 2 or n & (n - 1) or n >= 2**63 or count < 0 or not 2 <= bits <= 63:
+        raise ValueError("invalid prime search parameters")
     step = 2 * n
-    q = ((1 << (bits - 1)) // step + 1) * step + 1
+    lower = 1 << (bits - 1)
+    q = step + 1 if lower == step else (lower // step + 1) * step + 1
     primes = []
     while len(primes) < count:
         if q >= (1 << bits):
@@ -53,6 +56,8 @@ def find_primes(n: int, count: int, bits: int = 46) -> list:
 
 def find_psi(q: int, n: int) -> int:
     """Element of order exactly 2n mod q: zeta with zeta^n == -1."""
+    if n < 2 or n & (n - 1) or q >= 2**63 or q % (2 * n) != 1 or not is_prime(q):
+        raise ValueError("invalid negacyclic root parameters")
     rng = random.Random(q ^ n)
     while True:
         g = rng.randrange(2, q - 1)

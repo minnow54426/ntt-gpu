@@ -50,10 +50,9 @@ Do the builds, host tests and documentation on a CPU machine. Rent a GPU when
 ready to run native CUDA checks and collect measurements. The main target is
 RTX 4080 SUPER at N=65536.
 
-A [November 14 Ada run](batch40-native-analysis.md) passed its selected native
-tests. The current source includes later changes, especially the resident
-runtime, that still need native verification. D11/P2 remains open on the
-[roadmap](openfhe-integration-plan.md); working days are milestones, not rental days.
+The [December 5 baseline](paired-ntt-native-analysis.md) passed D11–D13.
+Use the [current rental queue](next-gpu-rental.md) for D14 profiling and
+cache tests. The sections below describe the original preparation.
 
 ## 1. What is ready
 
@@ -235,21 +234,17 @@ named stage logs after every run.
 The legacy `bench` command still uses 46-bit primes and public-call wall time.
 The collector now separates `bench-jsonl` public calls, `events-jsonl` resident
 work/pinned copies and `ntt_openfhe_bench` CPU arithmetic. Recorded Ada runs
-checked resident NTT and conversion. Newer runtime and Hybrid paths compile
-offline and still need native validation. The CPU comparator is locally verified.
+checked resident NTT and conversion. The December 5 baseline also checked
+Hybrid. New cache cases still need native validation. The CPU comparator is
+locally verified.
 Optional `--profile` needs working `nsys` and `ncu` plus counter permissions;
 it prepares a bounded capture, not a completed D14 bottleneck report.
 See the [protocol and limits](offline-test-tooling.md).
 
 ## 6. When to stop the rental
 
-Use the first GPU session to establish D11 hardware facts, execute D12 smoke and
-B02 failure-path work, run D13 exactness, and collect the D14 measurements that
-are ready. Export all raw records before stopping the machine. Analyze and
-publish results offline for D15.
-
-A report of `GPU_CHECKS_PASSED` means the selected checks passed. Work still
-remains: deliberately trigger real GPU failures, cover production parameters,
-review the individual GPU-event timing samples, and analyze the Nsight profiles. Completing this offline checklist does not automatically close
-D11, B02, B03, D14 or P2. The [backlog](implementation-backlog.md) controls those
-acceptance criteria.
+Run the access probe first and save the raw results of the selected GPU
+tests. Copy the archive and check its hashes before stopping the instance.
+Analyze results offline. A successful test run alone cannot identify the
+bottleneck. D14 needs numeric counters for the strided pass and a comparison
+with the measured baseline. See the [roadmap](openfhe-integration-plan.md).

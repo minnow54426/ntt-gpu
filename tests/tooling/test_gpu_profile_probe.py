@@ -85,13 +85,21 @@ class ProfileEvidenceTests(unittest.TestCase):
         self.assertFalse(probe.completed_profile(raw.replace('"profiled"', '"simulation": true, "profiled"')))
 
     def test_raw_counters_require_all_finite_metrics_on_one_matching_launch(self):
-        for bad in ('N/A', 'nan', 'inf', '-1'):
+        for bad in ('N/A', 'nan', 'inf', '-1', '1,,2', '1,0', '1e999'):
             raw = raw_csv(probe.ACCESS_KERNEL, probe.ACCESS_METRICS, ['1,204', 256, bad])
             self.assertEqual(probe.counter_launches(raw, probe.ACCESS_KERNEL, probe.ACCESS_METRICS), [])
         raw = raw_csv(probe.ACCESS_KERNEL, probe.ACCESS_METRICS, ['1,204', 256, 16])
         self.assertEqual(probe.counter_launches(raw, 'some_other_kernel', probe.ACCESS_METRICS), [])
         self.assertEqual(probe.counter_launches(raw, probe.ACCESS_KERNEL, probe.ACCESS_METRICS)[0]['metrics'],
                          dict(zip(probe.ACCESS_METRICS, [1204, 256, 16])))
+
+    def test_exact_counter_kernel_identity(self):
+        for name, expected in [('not_profile_probe', 0), ('profile_probe_backup()', 0),
+                               ('void other(profile_probe)', 0),
+                               ('void ntt::(anonymous namespace)::profile_probe(int *)', 1)]:
+            raw = raw_csv(name, probe.ACCESS_METRICS, [10, 3, 1])
+            self.assertEqual(len(probe.counter_launches(raw, probe.ACCESS_KERNEL, probe.ACCESS_METRICS)),
+                             expected)
 
     def test_long_form_counters_and_strided_ratio(self):
         text = 'ID,Process ID,Kernel Name,Metric Name,Metric Value\n' + '\n'.join(
@@ -202,7 +210,7 @@ class FocusedRunTests(unittest.TestCase):
             if not blocked and not access_only:
                 self.assertLess(list(batch.commands).index('access-counters'),
                                 list(batch.commands).index('configure-group_twiddle_ct'))
-                self.assertIn('regex:.*forward_strided_group_kernel.*', batch.commands['strided-counters'])
+                self.assertIn('forward_strided_group_kernel', batch.commands['strided-counters'])
                 self.assertEqual(summary['strided']['launches'][0]['global_load_sectors_per_request'], 8)
                 self.assertEqual(summary['timeline']['status'], 'CONFIRMED')
                 self.assertEqual(batch.report['status'], 'FOCUSED_CHECKS_WITH_LIMITATIONS'
@@ -223,11 +231,15 @@ class FocusedRunTests(unittest.TestCase):
             rows = [dict(n=65536, towers=3, prime_bits=60, operation='gpu_forward', timing=timing)
                     for timing in ('cuda_event_resident_and_pinned_copy', 'host_wall_gpu_public_call')]
             focused = dict(device=current, source_commit='current', vector_sha256='vector-hash',
+                           trace='CONFIRMED', access=dict(status='CONFIRMED'),
                            strided=dict(status='CONFIRMED'), timeline=dict(status='CONFIRMED'))
             with patch('analyze_gpu_batch.analyze', return_value=({'group_twiddle_ct': context}, rows, [])):
                 result = probe.compare_baseline(focused, root)
                 self.assertTrue(result['ready_for_bottleneck_review'])
                 self.assertEqual(result['baseline_forward_timings'], rows)
+                for incomplete in [dict(trace='UNVERIFIED'), dict(access={'status': 'BLOCKED'})]:
+                    self.assertFalse(probe.compare_baseline(dict(focused, **incomplete), root)
+                                     ['ready_for_bottleneck_review'])
                 for field in ('same_source', 'same_instance', 'same_driver'):
                     self.assertFalse(result[field])
                 self.assertFalse(probe.compare_baseline(dict(focused, vector_sha256='wrong'), root)

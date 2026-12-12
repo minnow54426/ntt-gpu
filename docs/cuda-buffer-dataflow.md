@@ -399,10 +399,10 @@ timing.
 
 - **Constructor cleanup:** the original raw-Impl ownership gap is repaired with
   `unique_ptr`. Partial device state now reaches the cleanup destructor during
-  unwinding. Shared ownership logic now has host failure tests and a prepared
-  native pre-call injection probe; neither establishes real driver OOM, DMA or
-  context-error safety. Native execution of the new probe remains required; host
-  rejection tests do not prove CUDA cleanup under a failed runtime/context.
+  unwinding. The [December 5 run](journal/2026-12-05.md) passed all ten
+  injected setup failures and ordinary cleanup on CUDA. Those failures were
+  injected before runtime calls. Real allocation, transfer and context failures
+  still need separate tests.
 - The wrapper captures its owning device and guards operations/destruction.
   Native wrong-device, restore-failure and cleanup-error tests are still open.
 - No stream/event lifetime contract, buffer view, representation/level tag,

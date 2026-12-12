@@ -94,10 +94,12 @@ def read_repeat(records, filename, contexts, reference, scope):
         raise ValueError("wrong controlled-repeat order/status")
     binary, _, timing = SCOPES[scope]
     rows = []
+    prefix = "repeat" if scope == "chain" else Path(filename).stem
     for index, run in enumerate(repeat["runs"], 1):
         path = record_file(records, run["raw_log"])
         schedule = run["schedule"]
-        if (run["order"] != index or digest(path) != run["raw_sha256"] or
+        if (run["raw_log"] != f"{prefix}-{index}-{schedule}.log" or
+                run["order"] != index or digest(path) != run["raw_sha256"] or
                 run["binary_sha256"] != contexts[schedule]["binaries"][binary]):
             raise ValueError("repeat identity/hash mismatch")
         result = validate_jsonl(path.read_text(), expected_timing=timing)

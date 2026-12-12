@@ -12,7 +12,10 @@
 //   COEFFS
 //   <coeff 0 as decimal, arbitrary precision, in [0, Q)>   (N lines)
 
+#include "ntt/param_gen.hpp"
+#include <charconv>
 #include <cstdint>
+#include <string_view>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -46,13 +49,20 @@ inline std::vector<std::string> tokenize(std::istream &in) {
 
 } // namespace detail
 
-// Strict single-pass parser: tokenizes the whole file first (comments
-// stripped), then pulls tokens in order so every structural mistake
-// surfaces as a named error rather than a misread.
-inline VectorFile read_vector_file(const std::string &path) {
-  std::ifstream in(path);
-  if (!in)
-    throw std::runtime_error("cannot open vector file: " + path);
+// Structural fields and CLI counts must be whole unsigned decimal tokens.
+template <typename UInt = uint64_t>
+inline UInt parse_unsigned(std::string_view token) {
+  UInt value{};
+  if (token.empty())
+    throw std::invalid_argument("empty unsigned integer");
+  const auto end = token.data() + token.size();
+  const auto result = std::from_chars(token.data(), end, value);
+  if (result.ec != std::errc{} || result.ptr != end)
+    throw std::invalid_argument("invalid unsigned decimal integer");
+  return value;
+}
+
+inline VectorFile read_vector(std::istream &in) {
   const std::vector<std::string> t = detail::tokenize(in);
 
   size_t p = 0;
@@ -63,20 +73,18 @@ inline VectorFile read_vector_file(const std::string &path) {
   };
 
   VectorFile vf;
-  vf.n = std::stoull(next());
-  const uint64_t num_primes = std::stoull(next());
-  // n power-of-two for the same reason as the constructor: the stage
-  // schedule pairs wire i with i + len/2.
-  if (vf.n < 2 || (vf.n & (vf.n - 1)) != 0)
-    throw std::runtime_error("vector file: N must be a power of two >= 2");
+  vf.n = parse_unsigned(next());
+  const uint64_t num_primes = parse_unsigned(next());
+  detail::validate_dimension(vf.n);
   if (num_primes == 0)
     throw std::runtime_error("vector file: need >= 1 prime");
 
   // Per-limb (q, psi) pairs chosen by tests/oracle/gen_vectors.py: each q
   // satisfies (2n) | (q-1) and each psi has order exactly 2n mod its q.
   for (uint64_t k = 0; k < num_primes; ++k) {
-    vf.q.push_back(std::stoull(next()));
-    vf.psi.push_back(std::stoull(next()));
+    vf.q.push_back(parse_unsigned(next()));
+    vf.psi.push_back(parse_unsigned(next()));
+    detail::validate_root(vf.n, vf.q.back(), vf.psi.back());
   }
   if (next() != "COEFFS")
     throw std::runtime_error("vector file: expected COEFFS");
@@ -91,18 +99,34 @@ inline VectorFile read_vector_file(const std::string &path) {
         throw std::runtime_error("vector file: bad coefficient");
     vf.coeffs.push_back(std::move(c));
   }
+  if (p != t.size() || in.bad())
+    throw std::runtime_error("vector file: unexpected trailing data or read error");
   return vf;
+}
+
+inline VectorFile read_vector_file(const std::string &path) {
+  std::ifstream in(path);
+  if (!in)
+    throw std::runtime_error("cannot open vector file: " + path);
+  return read_vector(in);
 }
 
 // Reduce an arbitrary-precision decimal string mod q, Horner over digits:
 // ((d0*10 + d1)*10 + d2)... — one mul-add-mod per digit, no bignum needed.
-// Requires q < 2^60 so that r*10 + 9 cannot overflow uint64_t.
+// Use a wide intermediate for the larger supported primes.
 inline uint64_t reduce_decimal_mod(const std::string &decimal, uint64_t q) {
-  if (q >= (uint64_t{1} << 60))
-    throw std::invalid_argument("q too large for decimal reduce");
+  if (!q || decimal.empty())
+    throw std::invalid_argument("decimal reduction needs digits and a nonzero modulus");
   uint64_t r = 0;
-  for (char ch : decimal)
-    r = (r * 10 + static_cast<uint64_t>(ch - '0')) % q;
+  for (char ch : decimal) {
+    if (ch < '0' || ch > '9')
+      throw std::invalid_argument("invalid decimal digit");
+    const auto digit = static_cast<uint64_t>(ch - '0');
+    if (q < (uint64_t{1} << 60))
+      r = (r * 10 + digit) % q;
+    else
+      r = static_cast<uint64_t>((static_cast<__uint128_t>(r) * 10 + digit) % q);
+  }
   return r;
 }
 

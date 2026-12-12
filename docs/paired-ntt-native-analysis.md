@@ -1,5 +1,32 @@
 # Analyze the paired Ada NTT measurements
 
+## December 5 RTX 4080 SUPER baseline
+
+Both schedules passed 14 native tests each on revision `af28e38`, including
+the 21-case Hybrid matrix. All 56 Compute Sanitizer commands passed.
+
+The ratio below divides legacy time by group-twiddle time. Above 1 means
+group twiddles were faster. A GPU event measures work on the device. A
+public call also includes transfers and work on the host.
+
+| Forward NTT measurement | Legacy time / group time |
+|---|---:|
+| GPU events, median across eight workloads | 1.44× |
+| Public calls, median across the same eight workloads | 0.84× |
+| Ordered public repeats, N = 65,536, 40 towers, 30-bit primes | 1.00× |
+| Ordered public repeats, N = 65,536, 40 towers, 60-bit primes | 1.03× |
+
+The kernel improved while public-call results varied with workload and run
+order. A complete Hybrid key switch took a median of **22.02 ms** with five
+active Q primes and **13.96 ms** with three. This included validation, setup,
+uploads, compute and import. See the [timing record](journal/2026-12-05.md#offline-timing-analysis).
+
+On [December 9](journal/2026-12-09.md), two overlapping sessions shared one
+table upload on each schedule. The surviving session still matched OpenFHE.
+The changed-root, idle eviction and budget reduction cases await native tests.
+Nsight Systems captured the timeline. Nsight Compute denied counter access,
+so the bottleneck remains unresolved.
+
 ## December 1 RTX 4080 results
 
 On a standard RTX 4080, both CUDA schedules passed the native correctness

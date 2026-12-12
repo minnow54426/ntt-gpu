@@ -13,8 +13,9 @@ whether CPU–GPU transfers are included.
 
 The [full-matrix report](batch40-native-analysis.md) records the temporary Ada
 baseline. The [earlier diagnostic analysis](first-native-analysis.md) explains
-why its single averaged row was insufficient. A refreshed RTX 4080 SUPER
-run and a hardware-counter bottleneck diagnosis are still pending.
+why its single averaged row was insufficient. The [December 5 RTX 4080 SUPER
+baseline](paired-ntt-native-analysis.md) passed. Hardware counters are still
+needed to identify the bottleneck.
 
 ## 1. Implementations to compare
 

@@ -2,6 +2,7 @@
 #include "ntt/resident_conversion.hpp"
 #include <array>
 #include <atomic>
+#include <optional>
 #include <unordered_map>
 
 namespace ntt::resident {
@@ -52,6 +53,7 @@ struct Operation {
   std::vector<std::shared_ptr<Allocation>> allocations;
   std::vector<std::shared_ptr<Operation>> dependencies;
   std::shared_ptr<HostStorage> staging;
+  std::optional<PolynomialLayout> download_layout;
   std::shared_ptr<DeviceStorage> constants;
   explicit Operation(CompletionRecord r) : record(r) {}
   void unpin() noexcept {
@@ -59,6 +61,7 @@ struct Operation {
     allocations.clear();
     dependencies.clear();
     staging.reset();
+    download_layout.reset();
     constants.reset();
   }
 };
@@ -165,14 +168,22 @@ struct State : std::enable_shared_from_this<State> {
   void finish(const std::shared_ptr<Operation> &op) {
     driver->record(*op->event);
   }
+  // Retire in stream order. A completed transfer can still contain invalid
+  // residues, so validate it before publishing an immutable success.
+  void retire(Operation &op) noexcept {
+    if (op.record.outcome == Outcome::Pending) {
+      if (!error && op.download_layout) {
+        try { validate_host_values(*op.download_layout, op.staging->values); }
+        catch (...) { error = std::current_exception(); }
+      }
+      op.record.outcome = error ? Outcome::Failed : Outcome::Succeeded;
+    }
+    op.unpin();
+  }
   bool drain() noexcept {
     if (!driver->quiesce()) return false;
     quiescent = true;
-    for (auto &op : operations) {
-      if (op->record.outcome == Outcome::Pending)
-        op->record.outcome = error ? Outcome::Failed : Outcome::Succeeded;
-      op->unpin();
-    }
+    for (auto &op : operations) retire(*op);
     flight_lease.reset();
     return true;
   }
@@ -190,8 +201,8 @@ struct State : std::enable_shared_from_this<State> {
       else if (!driver->ready(*op->event)) return;
       for (auto &prior : operations) {
         if (prior->record.operation.id > op->record.operation.id) break;
-        if (prior->record.outcome == Outcome::Pending) prior->record.outcome = Outcome::Succeeded;
-        prior->unpin();
+        retire(*prior);
+        if (error) std::rethrow_exception(error);
       }
       if (op == operations.back()) {
         quiescent = true;
@@ -256,16 +267,12 @@ const PolynomialLayout &Polynomial::layout() const {
 View Polynomial::view() const { require(bool(allocation_), "empty polynomial"); return view_; }
 Completion Polynomial::readiness() const { return Completion(state_, producer_); }
 Download::Download(std::shared_ptr<detail::State> s, std::shared_ptr<detail::Operation> o,
-                   std::shared_ptr<detail::HostStorage> h, PolynomialLayout p)
-    : state_(std::move(s)), operation_(std::move(o)), storage_(std::move(h)), layout_(std::move(p)) {}
+                   std::shared_ptr<detail::HostStorage> h)
+    : state_(std::move(s)), operation_(std::move(o)), storage_(std::move(h)) {}
 Completion Download::completion() const { return Completion(state_, operation_); }
 std::span<const uint64_t> Download::wait_values() const {
   require(state_ && operation_ && storage_, "empty download");
   completion().wait();
-  if (!validated_) {
-    try { validate_host_values(layout_, storage_->values); validated_ = true; }
-    catch (...) { operation_->record.outcome = Outcome::Failed; state_->fail(std::current_exception()); throw; }
-  }
   return storage_->values;
 }
 Session::Session(std::shared_ptr<detail::Driver> driver, Limits limits) {
@@ -624,11 +631,12 @@ Download Session::download(const Polynomial &p, std::span<const Completion> wait
   auto staging = std::make_shared<detail::HostStorage>(s.budget, bytes(p.layout_) / sizeof(uint64_t));
   auto op = s.begin({p.allocation_}, {p.producer_}, waits, staging);
   try {
+    op->download_layout = p.layout_;
     op->event = s.driver->make_event();
     require(bool(op->event), "driver returned null event");
     s.driver->download(staging->values, *p.allocation_->buffer, s.offset(p)); ++s.downloads;
     s.finish(op);
-    return Download(state_, op, staging, p.layout_);
+    return Download(state_, op, staging);
   } catch (...) { s.fail(std::current_exception()); throw; }
 }
 Download Session::multiply(std::span<const uint64_t> a, std::span<const uint64_t> b) {

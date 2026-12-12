@@ -34,13 +34,13 @@ class SessionTests(unittest.TestCase):
                 seen = []
 
                 class SyntheticSession:
-                    def __init__(self, options):
+                    def __init__(self, options, seen=seen):
                         self.output = options.output_dir
                         self.output.mkdir()
                         self.options = options
                         seen.append(options)
 
-                    def execute(self):
+                    def execute(self, changed=changed):
                         legacy = self.options.ntt_schedule == 'legacy_dif'
                         failed = changed == 'failure' and not legacy
                         self.report = {
@@ -487,7 +487,7 @@ class SessionTests(unittest.TestCase):
 
     def test_candidate_sanitizer_failure_stops_before_timing(self):
         for executable in ('ntt_basis_cuda_tests', 'ntt_shoup_cuda_tests', 'ntt_barrett_cuda_tests'):
-            code, report, commands = self.scenario(mode='gpu', fail=lambda command:
+            code, report, commands = self.scenario(mode='gpu', fail=lambda command, executable=executable:
                 command[0] == 'compute-sanitizer' and
                 any(argument.endswith(executable) for argument in command))
             self.assertEqual(code, 1)

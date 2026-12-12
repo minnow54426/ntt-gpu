@@ -3,7 +3,7 @@
 We can prepare conversion arithmetic and reference answers on the M1 Pro.
 The November 19 run checked standalone conversion on compute 8.9, and the
 [November 24 run](paired-ntt-native-analysis.md#what-changed-in-the-november-24-ada-results)
-checked resident composition. The refreshed runtime is queued for native validation on the RTX 4080 SUPER.
+checked resident composition. The December 5 RTX 4080 SUPER baseline passed native checks.
 
 ## What the converter computes
 
@@ -93,9 +93,8 @@ On November 19, both schedules compiled for sm_120, and the native probes
 passed on a server reporting RTX 4080 SUPER / compute 8.9. The conversion
 test compared 107,675,648 residues against pinned OpenFHE in each build.
 All four sanitizer tools passed the selected scopes. The
-[next rental](next-gpu-rental.md) will check the refreshed resident
-ModUp/ModDown composition, GPU Hybrid key switching and tuned arithmetic on
-the RTX 4080 SUPER.
+[December 5 baseline](paired-ntt-native-analysis.md) also verified resident
+ModUp/ModDown and Hybrid key switching on the RTX 4080 SUPER.
 
 ## Keep ModUp and ModDown in the resident chain
 

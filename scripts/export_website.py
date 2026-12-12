@@ -6,8 +6,9 @@ from html import escape
 import os
 from pathlib import Path
 import shutil
+import tempfile
 
-from build_docs import BEGINNER_OUTPUT as OUTPUT, build
+from build_docs import BEGINNER_OUTPUT as OUTPUT, build, install_generated
 
 
 MARKER = ".ntt-gpu-generated"
@@ -23,24 +24,27 @@ def export(website_root):
         raise ValueError("Refusing to export through a symlink")
     if destination.exists():
         marker = destination / MARKER
-        if not marker.is_file() or marker.read_text() != MARKER_TEXT:
+        if marker.is_symlink() or not marker.is_file() or marker.read_text() != MARKER_TEXT:
             raise ValueError("Destination contains unmanaged files; refusing to overwrite it")
     build(beginner=True)
-    if destination.exists():
-        shutil.rmtree(destination)
-    shutil.copytree(OUTPUT, destination)
-    for page in destination.rglob("*.html"):
-        home = Path(os.path.relpath(website_root / "index.html", page.parent)).as_posix()
-        return_link = (
-            '<a class="site-personal-home" style="margin:0 0 14px" href="'
-            + escape(home, quote=True) + '#code">← Systems from Scratch</a>'
-        )
-        page.write_text(page.read_text().replace(
-            '<div class="site-sidebar-bottom">',
-            '<div class="site-sidebar-bottom">' + return_link,
-            1,
-        ))
-    (destination / MARKER).write_text(MARKER_TEXT)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".ntt-export-", dir=destination.parent) as temporary:
+        staged = Path(temporary) / "site"
+        shutil.copytree(OUTPUT, staged)
+        for page in staged.rglob("*.html"):
+            final_page = destination / page.relative_to(staged)
+            home = Path(os.path.relpath(website_root / "index.html", final_page.parent)).as_posix()
+            return_link = (
+                '<a class="site-personal-home" style="margin:0 0 14px" href="'
+                + escape(home, quote=True) + '#code">← Systems from Scratch</a>'
+            )
+            page.write_text(page.read_text().replace(
+                '<div class="site-sidebar-bottom">',
+                '<div class="site-sidebar-bottom">' + return_link,
+                1,
+            ))
+        (staged / MARKER).write_text(MARKER_TEXT)
+        install_generated(staged, destination)
     print(f"Exported notebook to: {destination}")
     print(f"HTML entry page: {destination / 'index.html'}")
     print("Serve the website root; open /#code or /systems/ntt-gpu/index.html.")

@@ -8,8 +8,8 @@ to call it complete. Those checks are its acceptance criteria. The
 [roadmap](openfhe-integration-plan.md) gives phase order; [ADR 0001](architecture-decision.md)
 defines the behavior each task must preserve.
 
-**Current state:** D11/P2 remains open. The temporary Ada baseline is measured;
-Refreshed RTX 4080 SUPER validation and native failure/profiling checks are pending.
+The [December 5 baseline](paired-ntt-native-analysis.md) passed D11–D13 on
+the RTX 4080 SUPER. D14/P2 remains open for hardware counters and a bottleneck decision.
 Tasks B01–B04 have local preparation and some results from real GPU runs.
 B06 has a limited prototype verified on reported compute 8.9. B05 and B09
 also have native arithmetic/conversion checks from the November 19 batch. Production
@@ -124,9 +124,9 @@ were unavailable, so there is no accepted first bottleneck decision.
 
 The [collector](offline-test-tooling.md#collector-and-validation) now separates
 GPU-only and local CPU collection, with hash-checked resume. Host control-flow
-checks and a real Linux CPU run validate that split. The November 19 native
-run covers the earlier resident NTT chain; later resident conversion and
-profiling changes still need their own GPU checks. Use the
+checks and a real Linux CPU run validate that split. The
+[December 5 run](paired-ntt-native-analysis.md) measured resident NTT and
+conversion on the RTX 4080 SUPER and captured their timelines. Use the
 [first-run analysis](first-native-analysis.md) only for its earlier 46-bit sample.
 
 Separate construction/table upload, device-resident CUDA-event timings,
@@ -189,7 +189,7 @@ policy. Alternative encodings need a superseding contract, not a changed label.
 ### B06 — resident runtime and registry
 
 The November 19 batch passed the resident exactness and selected sanitizer
-checks on reported compute 8.9. Driver/context failure handling and validation of the refreshed RTX 4080 SUPER build remain open.
+checks on reported compute 8.9. The December 5 baseline also passed setup fault injection. Driver and context loss remain open.
 
 
 Offline preparation 2026-11-16: the [resident-chain prototype](resident-operation-chain.md)
@@ -228,7 +228,7 @@ for cache integration. Resident setup now reuses host payloads across sessions
 and pins each payload until its uploads finish or drain. Each session still
 allocates and uploads its own device tables. Device reuse, event-based
 retirement, separate device/staging admission and B07 production acceptance
-remain open. D11/P2 and the phase counter do not advance.
+remained open on December 4.
 
 December 5 adds a [CPU device-ownership prototype](device-backend-contract.md#device-ntt-ownership-prototype).
 It tests concurrent admission, upload readiness, failed-drain retention and
@@ -259,6 +259,10 @@ December 10 adds a scoped device-budget change. Host tests lower the
 limit with an active lease, reclaim multiple idle plans in LRU order,
 and verify the old limit when a free fails. The focused native batch also
 checks that a live transform stays exact while two other plans are freed.
+
+December 12 separates registry charges for shared device tables from each
+session's workspace budget. Private tables still use the session budget.
+The CUDA cache tests now check for double charging. Native verification is pending.
 
 A plan contains reusable tables for an operation. Identify it with every
 parameter that affects its values. Allow only one pending upload per plan,

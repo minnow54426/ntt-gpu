@@ -8,10 +8,11 @@ the set of primes representing each coefficient, and Hybrid key switching,
 which uses these operations to change a ciphertext's key representation.
 Finally connect the GPU implementation to the OpenFHE cryptography library.
 
-**What works:** the [December 1 RTX 4080 run](docs/paired-ntt-native-analysis.md#december-1-rtx-4080-results)
-matched pinned OpenFHE for NTT, resident ModUp/ModDown, and Hybrid key
-switching, relinearization and rotations on the frozen revision.
-**Next:** validate and tune the refreshed build on the [RTX 4080 SUPER](docs/rtx-4080-super.md).
+The [December 5 RTX 4080 SUPER baseline](docs/paired-ntt-native-analysis.md)
+matched pinned OpenFHE for NTT, resident ModUp/ModDown and Hybrid operations.
+The [December 9 test](docs/journal/2026-12-09.md) verified that overlapping
+sessions reuse GPU tables. Next, check the remaining cache cases and measure
+the strided pass with Nsight Compute on the [RTX 4080 SUPER](docs/rtx-4080-super.md).
 The main workload has 65,536 coefficients.
 
 ## Build & test
@@ -120,7 +121,7 @@ forward: A_j = sum_i a_i * psi^((2j+1)*i) mod q
 input: natural coefficient order; output: bit-reversed evaluation order
 ```
 
-The CUDA schedule views each tower as a 256×256 array. Pass 1 gathers columns,
+At N = 65,536 the CUDA schedule views each tower as a 256×256 array. Pass 1 gathers columns,
 whose elements are 256 positions apart; pass 2 loads rows of adjacent elements.
 Each pass handles eight stages using memory shared by a thread block.
 One forward transform launches two kernels and reads/writes the full array
@@ -140,9 +141,9 @@ to inspect blocks, threads, pairs, and twiddle exponents.
 | Deliverable | State |
 |---|---|
 | CPU reference, oracle, schedule simulation | Complete |
-| CUDA kernels and automatic GPU test registration | Native Ada diagnostic passed; refreshed RTX 4080 SUPER validation pending |
-| Named-device baseline and tuning | Initial Ada sample collected; full profiling/tuning pending |
-| Base conversion and Hybrid key switching | Planned |
+| CUDA kernels and automatic GPU test registration | December 5 RTX 4080 SUPER baseline passed on both schedules |
+| Named-device baseline and tuning | D14 needs SM, L2 and DRAM counters to identify the bottleneck |
+| Base conversion and Hybrid key switching | Prototype passed native OpenFHE comparisons |
 | OpenFHE integration with CPU fallback | Planned |
 
 The v0.1 target is 2027-01-31; v0.2 key-switch/automorphism work targets

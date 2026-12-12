@@ -170,7 +170,7 @@
         return Number(right.title.toLowerCase().includes(query)) - Number(left.title.toLowerCase().includes(query));
       });
       status.textContent = matches.length ? matches.length + " matching page" + (matches.length === 1 ? "" : "s") : "No matching pages. Try another term.";
-      matches.slice(0, 20).forEach(function (entry) {
+      matches.forEach(function (entry) {
         const link = document.createElement("a");
         link.href = new URL(entry.url, indexUrl).href;
         const category = document.createElement("small");

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "ntt/transform_stage.hpp"
+#include "ntt/cuda_validation.hpp"
 #include "ntt/ntt.hpp"
 #include "ntt/vector_io.hpp"
 
@@ -90,9 +91,8 @@ public:
   ScheduleSim(uint64_t transform_length, const std::vector<uint64_t> &moduli,
               const std::vector<uint64_t> &primitive_roots)
       : transform_length_(transform_length), moduli_(moduli) {
+    ntt::cuda::detail::validate_parameters(transform_length, moduli, primitive_roots);
     for (size_t limb_index = 0; limb_index < moduli_.size(); ++limb_index) {
-      // Parameter validation identical to the CUDA path: constructing the
-      // reference throws on any bad wheel/root before tables are built.
       cpu_references_.emplace_back(transform_length_, moduli_[limb_index],
                                    primitive_roots[limb_index]);
       const auto modulus = moduli_[limb_index];

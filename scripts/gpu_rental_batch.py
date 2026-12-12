@@ -108,11 +108,12 @@ def make_plan(args):
             if directory is not None:
                 collector.extend([option, str(directory.resolve())])
     tasks = [model + ' identity and clean-source preflight',
+             'Verify CUDA/NVTX tracing and numeric SM/L2/DRAM counters',
              'Clock/temperature logging',
              'Both schedules: native exactness, 28 sanitizer commands and 32 measurement jobs each',
              'Resident repeat: legacy, group, group, legacy; 5 warmups and 50 samples']
     if args.extended_probes:
-        tasks.append('Both schedules: verify one device table upload across overlapping sessions')
+        tasks.append('Both schedules: verify table reuse, changed roots, idle eviction and budget reduction')
         tasks.append('Ordered public-call repeats for 30/60-bit 40-tower workloads')
     if args.same_host_cpu:
         tasks.append('Same-host sequential OpenFHE versus CUDA: eight cells, two reversed passes, 48 measurement jobs')
@@ -151,8 +152,12 @@ def checked_paths(args):
     output, build = args.output_dir.resolve(), args.build_dir.resolve()
     if output == build or output in build.parents or build in output.parents:
         raise ValueError('Build and record roots must be disjoint')
-    for path in (output, build, output.with_suffix('.tar.gz'),
-                 output.with_suffix('.tar.gz.sha256'), output.with_suffix('.tar.gz.verify.json')):
+    artifacts = [output.with_suffix(suffix) for suffix in
+                 ('.tar.gz', '.tar.gz.sha256', '.tar.gz.verify.json')]
+    if any(build.is_relative_to(path) or path.is_relative_to(build) or output == path
+           for path in artifacts):
+        raise ValueError('Build, record and archive paths must be distinct')
+    for path in (output, build, *artifacts):
         if path.exists() or path.is_symlink():
             raise ValueError('Use fresh paths; refusing to overwrite ' + str(path))
     # A record created in a tracked directory would dirty the measured checkout.
@@ -268,10 +273,13 @@ class Batch:
 
         for schedule in dict.fromkeys(ORDER):
             binary = self.build / schedule / 'ntt_resident_cuda_tests'
-            for name in TABLE_CHECK_MARKERS:
+            for name, marker in TABLE_CHECK_MARKERS.items():
                 case = name.replace('_', '-')
-                self.run(f'device-table-{case}-{schedule}', [binary, f'--table-{case}'],
-                         optional=True, limit=60)
+                output = self.run(f'device-table-{case}-{schedule}', [binary, f'--table-{case}'],
+                                  optional=True, limit=60)
+                if output is not None and marker not in output.splitlines():
+                    self.report['stages'][-1].update(status='FAIL', error='Missing exact table result')
+                    self.save()
 
     def repeat(self, scope='chain', towers=3, bits=60):
         optional = scope == 'gpu-public'
@@ -335,8 +343,6 @@ class Batch:
 
     def profiles(self):
         paired = self.output / 'paired/group_twiddle_ct'
-        for profiler in ('nsys', 'ncu'):
-            self.run(profiler + '-version', [profiler, '--version'], optional=True, limit=30)
         self.report['profile_binaries'] = {}
         captures = [('ntt', 'ntt_resident_profile', 3, ('nsys', 'ncu')),
                     ('conversion', 'ntt_resident_conversion_profile', 3, ('nsys', 'ncu'))]
@@ -362,6 +368,8 @@ class Batch:
                 self.report[key] = checksum
                 workload.append(reference)
             for profiler in profilers:
+                if profiler == 'ncu' and self.report.get('counter_access') == 'BLOCKED':
+                    continue
                 name = profiler + '-' + scope
                 if profiler == 'nsys':
                     command = ['nsys', 'profile', '--trace=cuda,nvtx', '--sample=none', '--cpuctxsw=none',
@@ -369,7 +377,7 @@ class Batch:
                 elif scope == 'ntt':
                     command = ['ncu', '--nvtx', '--nvtx-include', 'ntt-gpu@ntt.sample/',
                                '--kernel-name-base', 'function', '--kernel-name',
-                               'regex:.*forward_strided_group_kernel.*',
+                               'forward_strided_group_kernel',
                                '--section', 'LaunchStats', '--section', 'Occupancy',
                                '--section', 'MemoryWorkloadAnalysis_Tables',
                                '--launch-count', '2', '--export', self.output / name]
@@ -415,9 +423,14 @@ class Batch:
             keyswitch_checksum = fixture_digest(keyswitch, KEYSWITCH_FIXTURE_HEADER) if keyswitch else None
             if self.args.mode == 'gpu':
                 os.environ['CUDA_VISIBLE_DEVICES'] = self.preflight()
+                from gpu_profile_probe import check_access, summarize
+                check_access(self)
+                evidence = summarize(self.output)
+                self.report.update(trace_access=evidence['trace'],
+                                   counter_access=evidence['access']['status'],
+                                   gpu_execution='PENDING_COLLECTOR_RESULT')
+                self.save()
                 self.start_clock()
-            if self.args.mode == 'gpu':
-                self.report['gpu_execution'] = 'PENDING_COLLECTOR_RESULT'
             try:
                 result = gpu_session.main(collector, deadline=self.deadline)
             except SystemExit as error:
@@ -469,6 +482,8 @@ class Batch:
                 self.report['finished_utc'] = datetime.now(timezone.utc).isoformat()
                 if self.report['status'] == 'GPU_BATCH_PASSED' and (
                         self.report.get('telemetry') != 'CAPTURED' or
+                        self.report.get('trace_access') != 'CONFIRMED' or
+                        self.report.get('counter_access') != 'CONFIRMED' or
                         any(stage['status'] != 'PASS' for stage in self.report['stages'] if stage['optional'])):
                     self.report['status'] = 'GPU_BATCH_PASSED_WITH_LIMITATIONS'
                 self.save()
@@ -489,10 +504,13 @@ def archive(output):
     if any(path.is_symlink() for path in inventory) or any(not path.is_file() for path in paths):
         raise ValueError('Evidence must contain regular files, not links or special files')
     sums = output / 'SHA256SUMS'
-    sums.write_text(''.join(digest(path) + '  ' + path.relative_to(output).as_posix() + '\n'
-                            for path in paths))
+    # Verify against the same snapshot recorded in SHA256SUMS. A second
+    # digest pass could accept bytes that changed after writing the manifest.
+    expected = {path.relative_to(output.parent).as_posix(): digest(path) for path in paths}
+    sums.write_text(''.join(checksum + '  ' + name.split('/', 1)[1] + '\n'
+                            for name, checksum in expected.items()))
     paths.append(sums)
-    expected = {output.name + '/' + path.relative_to(output).as_posix(): digest(path) for path in paths}
+    expected[sums.relative_to(output.parent).as_posix()] = digest(sums)
     with target.open('xb') as stream, tarfile.open(fileobj=stream, mode='w:gz') as package:
         for path in paths:
             package.add(path, arcname=output.name + '/' + path.relative_to(output).as_posix(), recursive=False)

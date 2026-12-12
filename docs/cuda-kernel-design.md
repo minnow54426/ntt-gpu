@@ -361,11 +361,10 @@ work. Device-event timing measures a different, resident interval. Neither
 is interchangeable with a complete application benchmark. The
 [results page](paired-ntt-native-analysis.md) keeps those boundaries explicit.
 
-The December 1 RTX 4080 run checked frozen source `cd3b2f2` with both
-schedules, native OpenFHE comparisons and 56 sanitizer commands. That is
-evidence for that revision and card, not fresh validation of every later
-change or RTX 5090. Hardware counters were blocked on that instance.
-This explanation adds no performance measurements or new kernel dispatch.
+The December 5 RTX 4080 SUPER baseline tested revision `af28e38` on both
+schedules. Native OpenFHE comparisons and all 56 sanitizer commands passed.
+Nsight Systems captured the timeline. Nsight Compute could not read the
+hardware counters, so the main bottleneck remains open.
 
 ## Follow the code and tests
 

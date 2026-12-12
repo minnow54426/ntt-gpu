@@ -193,7 +193,20 @@ void abandonment_and_bad_output() {
   auto corrupt = std::make_shared<HostDriver>(p); Session s(corrupt);
   corrupt->trace->corrupt_download = true;
   auto result = s.multiply(a, b);
+  const auto completion = result.completion();
+  const std::array waits{completion};
+  auto later = s.upload(a, waits);
+  rejects([&] { later.readiness().wait(); }, "corrupt download fails dependent work");
+  check(completion.query().outcome == Outcome::Failed, "no success before checking downloaded residues");
+  rejects([&] { completion.wait(); }, "bad download fails even without accessing its values");
   rejects([&] { result.wait_values(); }, "noncanonical driver output must stay hidden");
+  auto abandoned = std::make_shared<HostDriver>(p);
+  abandoned->trace->corrupt_download = true;
+  Session closing(abandoned);
+  const auto token = closing.multiply(a, b).completion();
+  rejects([&] { closing.close(); }, "close validates even an abandoned download");
+  check(token.query().outcome == Outcome::Failed && closing.stats().host_bytes == 0,
+        "close preserves failure and releases staging");
   check(s.stats().poisoned && s.history().back().outcome == Outcome::Failed, "bad output fails its completion");
 }
 void query_failure_and_evaluation_input() {

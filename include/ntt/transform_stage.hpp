@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "ntt/dev_core.hpp"
+#include "ntt/param_gen.hpp"
 
 namespace ntt {
 
@@ -19,7 +20,10 @@ inline constexpr const char *kTransformSchedule =
 // T[m+g] = psi^bit_reverse(m+g, log2(N)); the inverse table uses psi^-1.
 inline void fill_transform_twiddles(std::span<uint64_t> table, uint64_t root,
                                     uint64_t modulus) {
+  if (table.empty() || modulus < 2)
+    throw std::invalid_argument("invalid twiddle table or modulus");
   const auto n = table.size() - 1;
+  detail::validate_dimension(n);
   const auto width = log2_of_pow2(n);
   uint64_t power = 1;
   for (uint64_t exponent = 0; exponent < n; ++exponent) {
@@ -31,6 +35,7 @@ inline void fill_transform_twiddles(std::span<uint64_t> table, uint64_t root,
 
 inline std::vector<uint64_t> transform_twiddles(uint64_t n, uint64_t root,
                                                uint64_t modulus) {
+  detail::validate_dimension(n);
   std::vector<uint64_t> table(n + 1);
   fill_transform_twiddles(table, root, modulus);
   return table;

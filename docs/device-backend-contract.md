@@ -312,17 +312,20 @@ tower order.
 The [resident CUDA setup](../include/ntt/resident_ntt_tables.hpp) leases this
 immutable host payload from a process-wide cache. Its key contains the ring
 dimension, ordered moduli and roots, and table convention. It can share
-CPU tables across devices or sessions because each session still allocates its
-own device buffers and uploads the tables. When the cache is full or a pending
-builder exceeds the 30-second wait, setup packs a private host payload under
-the existing per-session admission checks.
+CPU tables across devices. Within one CUDA context, overlapping sessions
+can share device tables. The registry charges shared tables once against
+its device budget and reserves staging for uploads. Private device tables
+use the session budget. When the host cache is full or a pending builder
+exceeds the 30-second wait, setup packs a private host payload.
 
 The setup owner retains its lease until the stream synchronizes. A failed
 upload releases it only after a successful drain. An undrained setup pins both
 its device buffers and the source table. The
 [host tests](../tests/host_plan_cache_tests.cpp) exercise concurrent lookup,
-cache pressure, exact packing and simulated upload failure. Device table reuse,
-event-based retirement and native validation remain open.
+cache pressure, exact packing and simulated upload failure. The
+[December 9 test](journal/2026-12-09.md) verified overlapping device leases.
+Scoped idle eviction, budget reduction and changed-root isolation still need
+native verification.
 
 ### Device NTT ownership prototype
 

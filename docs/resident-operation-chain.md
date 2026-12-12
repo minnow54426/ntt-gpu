@@ -13,12 +13,10 @@ polynomials. Operations leave their inputs unchanged. Queued work keeps input
 buffers alive even if the caller discards a handle. An upload first copies the
 caller’s array into a temporary CPU buffer owned by the session.
 
-**Status:** the recorded Ada runs checked resident NTT and ModUp/ModDown.
-The [November 24 report](paired-ntt-native-analysis.md#what-changed-in-the-november-24-ada-results)
-contains the latest native measurements. Newer Hybrid adapters and runtime
-changes pass offline checks but require another native run. Driver/context
-failure handling, production ownership requirements and RTX 5090 acceptance
-remain open.
+The [December 5 RTX 4080 SUPER run](paired-ntt-native-analysis.md) checked
+resident NTT, ModUp/ModDown and Hybrid. The [December 9 cache test](journal/2026-12-09.md)
+verified table sharing across overlapping sessions. Driver and context loss,
+the newer cache tests and production ownership requirements remain open.
 
 ## What is implemented
 
@@ -228,8 +226,6 @@ preflight, and the GPU-labelled `resident_cuda_exact` in the applicable modes.
 On a rental, it also runs a dense resident smoke case with each of the four
 Compute Sanitizer tools. Skipping sanitizers remains an explicit limited run.
 
-On the next RTX 5090 rental, run the current GPU answer and error-handling
-tests, the new resident CUDA test, and the memory/threading sanitizer tools.
-Then use a profiler to measure where execution time goes.
-[D11/P2](openfhe-integration-plan.md) remains open for primary-device acceptance,
-driver/context failure handling and hardware-counter profiling.
+The [next RTX 4080 SUPER session](next-gpu-rental.md) starts by checking
+counter access. Run the table tests on both schedules. Use the strided-pass
+profile to decide which optimization to test at [D14/P2](openfhe-integration-plan.md).

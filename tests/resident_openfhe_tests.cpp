@@ -183,6 +183,7 @@ void sequential_device_cache() {
   auto cache = make_resident_ntt_cache(0, 2 * bytes, bytes);
   const auto execute = [&](uint64_t root) {
     auto current = make_cached_resident_session(fixture.layout(root), 0, cache);
+    require(current.stats().device_bytes == 0, "shared table charged to session workspace");
     const auto output = current.download(current.forward(current.upload(input)));
     compare(output.wait_values(), fixture.expected_forward(root), "forward through the scoped device cache");
     current.close();

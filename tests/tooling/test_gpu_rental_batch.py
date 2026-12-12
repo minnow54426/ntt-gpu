@@ -35,6 +35,53 @@ def profile_binaries(current):
 
 
 class BatchTests(unittest.TestCase):
+    def setUp(self):
+        access = patch('gpu_profile_probe.check_access')
+        summary = patch('gpu_profile_probe.summarize', return_value={
+            'trace': 'CONFIRMED', 'access': {'status': 'CONFIRMED'}})
+        self.access = access.start()
+        self.summary = summary.start()
+        self.addCleanup(access.stop)
+        self.addCleanup(summary.stop)
+
+    def test_access_before_collector_even_when_counters_blocked(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            current = batch.Batch(options(Path(temporary)))
+            self.summary.return_value['access']['status'] = 'BLOCKED'
+            def collect(*args, **kwargs):
+                self.access.assert_called_once_with(current)
+                self.assertEqual(current.report['counter_access'], 'BLOCKED')
+                return 1
+            with patch.object(current, 'preflight', return_value='GPU-test'), \
+                    patch.object(current, 'start_clock'), patch.object(gpu_session, 'main', side_effect=collect) as run:
+                self.assertEqual(current.execute(), 1)
+                run.assert_called_once()
+
+    def test_archive_rejects_changed_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / 'records'
+            output.mkdir()
+            sample = output / 'sample.log'
+            sample.write_text('before')
+            digest = batch.digest
+            def change_after_read(path):
+                checksum = digest(path)
+                if path == sample:
+                    sample.write_text('after')
+                return checksum
+            with patch.object(batch, 'digest', side_effect=change_after_read), \
+                    self.assertRaisesRegex(ValueError, 'Archive content mismatch'):
+                batch.archive(output)
+            self.assertFalse(output.with_suffix('.tar.gz.verify.json').exists())
+
+    def test_build_cannot_block_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            args = options(Path(temporary))
+            for path in ['records.tar.gz', 'records.tar.gz.sha256', 'records.tar.gz.verify.json/build']:
+                args.build_dir = Path(temporary) / path
+                with self.assertRaises(ValueError):
+                    batch.checked_paths(args)
+
     def test_keyswitch_timing_rejects_host_samples_and_sample_reordering(self):
         rows = [
             dict(schema=1, backend='cuda', timing='public_call_wall',
@@ -205,7 +252,7 @@ class BatchTests(unittest.TestCase):
                 ('rtx-4080', '1, GPU-A, NVIDIA GeForce RTX 4080, 8.9, 595', 'GPU-A')]:
             with self.subTest(target=target, identity=identity), tempfile.TemporaryDirectory() as temporary:
                 current = batch.Batch(options(Path(temporary), target=target))
-                def run(name, command):
+                def run(name, command, identity=identity):
                     return {'source': 'abc\n', 'source-state': '', 'gpu-identity': identity,
                             'sanitizer-version': 'version'}[name]
                 with patch.object(current, 'run', side_effect=run):
@@ -228,7 +275,7 @@ class BatchTests(unittest.TestCase):
             with patch.object(gpu_session, 'run_process', side_effect=process):
                 current.profiles()
             stages = current.report['stages']
-            self.assertEqual([stage['status'] for stage in stages], ['PASS', 'FAIL', 'PASS', 'FAIL', 'PASS', 'FAIL'])
+            self.assertEqual([stage['status'] for stage in stages], ['PASS', 'FAIL', 'PASS', 'FAIL'])
             self.assertTrue(all(stage['optional'] for stage in stages))
             self.assertTrue(all(len(value) == 64 for value in current.report['profile_binaries'].values()))
             counters = [stage for stage in stages if stage['name'] == 'ncu-conversion'][0]['command']
@@ -239,10 +286,11 @@ class BatchTests(unittest.TestCase):
         for limited in (False, True):
             with self.subTest(limited=limited), tempfile.TemporaryDirectory() as temporary:
                 args = options(Path(temporary));current = batch.Batch(args)
-                def profiles():
+                def profiles(current=current, limited=limited):
                     current.report['stages'].append(dict(name='ncu', optional=True,
                                                          status='FAIL' if limited else 'PASS'))
-                def stop():current.report['telemetry'] = 'CAPTURED'
+                def stop(current=current):
+                    current.report['telemetry'] = 'CAPTURED'
                 with patch.object(current, 'preflight', return_value='GPU-test'), \
                         patch.object(current, 'start_clock'), patch.object(current, 'stop_clock', side_effect=stop), \
                         patch.object(gpu_session, 'main', return_value=0), \
@@ -276,7 +324,7 @@ class BatchTests(unittest.TestCase):
     def test_device_table_probes_run_all_cases_on_both_schedules(self):
         with tempfile.TemporaryDirectory() as temporary:
             current = batch.Batch(options(Path(temporary)))
-            with patch.object(current, 'run') as run:
+            with patch.object(current, 'run', return_value=None) as run:
                 current.check_device_tables()
             self.assertEqual(
                 {call.args[0]: (call.args[1][0].parent.name, call.args[1][0].name,
@@ -288,12 +336,20 @@ class BatchTests(unittest.TestCase):
                  for case in ('reuse', 'root-isolation', 'idle-cache', 'budget-reduction')})
             self.assertEqual(run.call_count, 8)
 
+    def test_zero_exit_without_table_marker_is_not_evidence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            current = batch.Batch(options(Path(temporary)))
+            current.output.mkdir()
+            with patch.object(gpu_session, 'run_process', return_value=subprocess.CompletedProcess([], 0)):
+                current.check_device_tables()
+            self.assertEqual([stage['status'] for stage in current.report['stages']], ['FAIL'] * 8)
+
     def test_missing_profile_artifacts_are_not_reported_as_captured(self):
         with tempfile.TemporaryDirectory() as temporary:
             current = batch.Batch(options(Path(temporary)));current.output.mkdir()
             with patch.object(gpu_session, 'run_process', return_value=subprocess.CompletedProcess([], 0)):
                 current.profiles()
-            self.assertEqual([stage['status'] for stage in current.report['stages']], ['PASS', 'PASS'] + ['FAIL'] * 4)
+            self.assertEqual([stage['status'] for stage in current.report['stages']], ['FAIL'] * 4)
 
     def test_conversion_profile_reuses_the_measured_reference(self):
         for matches in (True, False):
@@ -317,7 +373,7 @@ class BatchTests(unittest.TestCase):
                 self.assertNotIn(reference, commands['nsys-ntt'])
                 ntt_capture = commands['ncu-ntt']
                 self.assertEqual(ntt_capture[ntt_capture.index('--kernel-name') + 1],
-                                 'regex:.*forward_strided_group_kernel.*')
+                                 'forward_strided_group_kernel')
                 for section in ('LaunchStats', 'Occupancy', 'MemoryWorkloadAnalysis_Tables'):
                     self.assertIn(section, ntt_capture)
                 if matches:
@@ -447,6 +503,11 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(current.report['analysis'], 'VALIDATED')
             summary = json.loads((current.output / 'analysis/summary.json').read_text())
             self.assertEqual(summary['repeat_operation_rows'], 12)
+            record['runs'][2]['raw_log'] = record['runs'][1]['raw_log']
+            batch.atomic_json(current.output / 'controlled-repeat.json', record)
+            from analyze_gpu_batch import analyze
+            with self.assertRaisesRegex(ValueError, 'repeat identity'):
+                analyze(current.output)
 
     def test_public_repeats_are_validated_against_the_paired_workload(self):
         from benchmark_report import TIMING_OPERATIONS
@@ -462,7 +523,7 @@ class BatchTests(unittest.TestCase):
                     directory.mkdir(parents=True)
                     (directory / 'ntt_cuda_cli').write_text(schedule)
                 scope = 'host_wall_gpu_public_call'
-                def raw(name, command, optional):
+                def raw(name, command, optional, *, current=current, paired=paired, bits=bits, scope=scope):
                     self.assertTrue(optional)
                     binary, subcommand, vector, warmups, samples = command
                     self.assertEqual(subcommand, 'gpu-bench-jsonl')

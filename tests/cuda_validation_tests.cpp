@@ -61,6 +61,12 @@ void check_packed_tables() {
 void run() {
   using namespace ntt::cuda::detail;
   check_packed_tables();
+  rejects([] { NttPlanTables tables(SIZE_MAX, 1); });
+  rejects([] { NttPlanTables(8, 1).set_tower(1, 17, 3); });
+  rejects([] { NttPlanTables().set_tower(0, 17, 3); });
+  rejects([] { ntt::fill_transform_twiddles({}, 3, 17); });
+  rejects([] { ntt::transform_twiddles(5, 3, 17); });
+  rejects([] { ntt::transform_twiddles(8, 3, 0); });
   const auto q = ntt::find_primes(65536, 3, 60);
   std::vector<uint64_t> roots;
   for (auto modulus : q)

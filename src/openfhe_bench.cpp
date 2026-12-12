@@ -14,8 +14,8 @@ int main(int argc, char **argv) {
     if (argc != 2 && argc != 4)
       throw std::invalid_argument("usage: ntt_openfhe_bench <parameter-vector> [warmups samples]");
     const auto parameters = ntt::read_vector_file(argv[1]);
-    const size_t warmups = argc == 4 ? std::stoul(argv[2]) : 5;
-    const size_t samples = argc == 4 ? std::stoul(argv[3]) : 100;
+    const size_t warmups = argc == 4 ? ntt::parse_unsigned(argv[2]) : 5;
+    const size_t samples = argc == 4 ? ntt::parse_unsigned(argv[3]) : 100;
     ntt::measurement::validate_counts(warmups, samples);
     const auto [left, right] = ntt::measurement::benchmark_inputs(
         parameters.n, parameters.q, parameters.psi);

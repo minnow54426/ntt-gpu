@@ -38,6 +38,41 @@ void test_mod_arith() {
   check(ntt::pow_mod(5, 0, 1) == 0, "pow_mod mod 1");
 }
 
+template <class F> void rejects(F action, const std::string &message) {
+  try { action(); }
+  catch (const std::invalid_argument &) { return; }
+  catch (const std::runtime_error &) { return; }
+  check(false, message);
+}
+
+void test_invalid_inputs() {
+  rejects([] { ntt::inv_mod(1, 0); }, "zero inverse modulus");
+  std::vector<uint64_t> data{5, 1};
+  ntt::NegacyclicNtt small(2, 5, 2);
+  rejects([&] { small.forward(data); }, "noncanonical input");
+  rejects([&] { small.inverse(data); }, "noncanonical evaluation");
+  check(data[0] == 5 && data[1] == 1, "invalid inputs remain unchanged");
+  data.resize(5);
+  rejects([&] { ntt::bit_reverse_permute(data); }, "invalid permutation length");
+  rejects([] { ntt::NegacyclicNtt(2, 25, 7); }, "composite with a fourth root");
+  rejects([] { ntt::NegacyclicNtt(2, 5, 7); }, "noncanonical root");
+  rejects([] { ntt::NegacyclicNtt(uint64_t{1} << 63, 17, 2); }, "2N overflow");
+  rejects([] { ntt::find_primes(0, 1); }, "zero dimension");
+  for (auto bits : {0, 64})
+    rejects([&] { ntt::find_primes(8, 1, bits); }, "invalid prime width");
+  check(ntt::find_primes(2, 1, 3).front() == 5, "smallest prime");
+  for (auto q : {3, 13, 25})
+    rejects([&] { ntt::find_psi(q, 4); }, "invalid root search");
+  for (const auto *text : {"2x 1 5 2 COEFFS 0 1", "2 +1 5 2 COEFFS 0 1",
+                           "2 1 5 -2 COEFFS 0 1", "2 1 5 2 COEFFS 0 1 2",
+                           "2 1 0 2 COEFFS 0 1", "2 1 18446744073709551616 2 COEFFS 0 1"})
+    rejects([&] { std::istringstream in(text); ntt::read_vector(in); }, "malformed vector");
+  rejects([] { ntt::reduce_decimal_mod("1", 0); }, "zero decimal modulus");
+  rejects([] { ntt::reduce_decimal_mod("1x", 5); }, "bad decimal digit");
+  check(ntt::reduce_decimal_mod("18446744073709551616", (uint64_t{1} << 62) - 1) == 4,
+        "wide decimal reduction");
+}
+
 void test_bitrev() {
   std::vector<uint64_t> v = {0, 1, 2, 3, 4, 5, 6, 7};
   ntt::bit_reverse_permute(v);
@@ -103,6 +138,7 @@ void test_with_vectors(const ntt::VectorFile &vf) {
 
 int main(int argc, char **argv) {
   test_mod_arith();
+  test_invalid_inputs();
   test_bitrev();
   if (argc > 1) {
     try {

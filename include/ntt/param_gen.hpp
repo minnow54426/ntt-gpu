@@ -55,6 +55,23 @@ inline bool is_prime_mr(uint64_t n) {
   return true;
 }
 
+inline void validate_dimension(uint64_t n) {
+  if (n < 2 || n >= (uint64_t{1} << 63) || (n & (n - 1)))
+    throw std::invalid_argument("N must be a power of two with representable 2N");
+}
+
+inline void validate_modulus(uint64_t n, uint64_t q) {
+  validate_dimension(n);
+  if (q <= n || q >= (uint64_t{1} << 63) || q % (2 * n) != 1 || !is_prime_mr(q))
+    throw std::invalid_argument("expected prime q < 2^63 with 2N dividing q-1");
+}
+
+inline void validate_root(uint64_t n, uint64_t q, uint64_t psi) {
+  validate_modulus(n, q);
+  if (!psi || psi >= q || pow_mod(psi, n, q) != q - 1)
+    throw std::invalid_argument("expected canonical primitive 2N-th root");
+}
+
 } // namespace detail
 
 // `count` distinct primes q with (2n) | (q-1) and 2^(bits-1) <= q < 2^bits.
@@ -63,8 +80,14 @@ inline bool is_prime_mr(uint64_t n) {
 // bits = 46 and the sizes this repo targets).
 inline std::vector<uint64_t> find_primes(uint64_t n, uint64_t count,
                                          uint64_t bits = 46) {
+  detail::validate_dimension(n);
+  if (bits < 2 || bits > 63)
+    throw std::invalid_argument("prime width must be in [2, 63]");
   const uint64_t step = 2 * n;
-  uint64_t q = ((uint64_t{1} << (bits - 1)) / step + 1) * step + 1;
+  const uint64_t lower = uint64_t{1} << (bits - 1);
+  // Keep the established parameter sequence, including the only possible
+  // candidate when the lower bound itself equals the step (e.g. N=2, q=5).
+  uint64_t q = lower == step ? step + 1 : (lower / step + 1) * step + 1;
   std::vector<uint64_t> primes;
   while (primes.size() < count) {
     if (q >= (uint64_t{1} << bits))
@@ -80,6 +103,7 @@ inline std::vector<uint64_t> find_primes(uint64_t n, uint64_t count,
 // zeta^n == q-1 (halfway around the doubled wheel is minus — the same
 // fact the reference constructor validates).
 inline uint64_t find_psi(uint64_t q, uint64_t n) {
+  detail::validate_modulus(n, q);
   uint64_t s = q ^ n;
   if (s == 0)
     s = 1;

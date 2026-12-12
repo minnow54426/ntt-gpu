@@ -261,7 +261,7 @@ def collect_batch(session, hardware_identity):
 
 def collect_profiles(session):
     """Small selected workload only; profiler timings are never benchmarks."""
-    args, build = session.args, session.args.build_dir.resolve()
+    build = session.args.build_dir.resolve()
     vector = session.output / 'profile-vector-n65536-k3-b60.txt'
     stage_vector(session, 'profile-parameters', vector, 65536, 3, 60)
     session.run('nsys-version', ['nsys', '--version'])

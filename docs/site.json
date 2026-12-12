@@ -11,7 +11,7 @@
       "summary": "Build the CPU version first and learn which GPU results have been checked.",
       "takeaways": [
         "You can build and test this project without a GPU. Start with the CPU commands and the eight-value debugging example.",
-        "The December 1 RTX 4080 run verified resident NTT, conversion and Hybrid on the frozen revision. The RTX 4080 SUPER is the primary target."
+        "The December 5 RTX 4080 SUPER baseline verified resident NTT, conversion and Hybrid on revision af28e38."
       ],
       "next_page": "vscode-debugging.html",
       "prerequisite": "No GPU or prior project setup is required.",
@@ -359,7 +359,7 @@
       "summary": "Read the sequence of work and the checks required to finish each phase.",
       "takeaways": [
         "Build the NTT first, then prime-basis conversion, Hybrid key switching and OpenFHE integration. D labels a working milestone, not a calendar date.",
-        "D11/P2 remains open. The current Ada batch passed, while validation of the refreshed RTX 4080 SUPER build, driver/context failure handling and hardware counters remain pending."
+        "D11–D13 passed on the RTX 4080 SUPER. D14 still needs numeric counters to identify the bottleneck. Driver and context failure handling remains open."
       ],
       "next_page": "implementation-backlog.html",
       "prerequisite": "Start with the live tracker. D labels working milestones, not calendar dates.",
@@ -418,7 +418,7 @@
       "summary": "Run native checks, measurements and evidence export as one bounded batch on the selected card.",
       "takeaways": [
         "Use the RTX 4080 SUPER as the working baseline. Select the exact model so timing records stay comparable.",
-        "The batch runs 64 measurement jobs and 56 sanitizer commands, followed by ordered repeats, profiles and a verified archive. The refreshed RTX 4080 SUPER run remains open."
+        "Check tracing and counter access first. The focused queue checks the table cache and profiles the strided pass. Use the full matrix when a fresh baseline is needed."
       ],
       "next_page": "offline-test-tooling.html",
       "prerequisite": "Finish offline preparation and use fresh directories for the next hardware run.",
@@ -483,6 +483,67 @@
       "next_page": "cuda-kernel-design.html",
       "prerequisite": "Start with the thread and block examples in this guide.",
       "visual_guide": "memory"
+    },
+    {
+      "source": "docs/fhe-progress-2024-2026.md",
+      "url": "fhe-progress-2024-2026.html",
+      "title": "FHE 近两年进展",
+      "group": "Research",
+      "summary": "回顾 2024 至 2026 年的 FHE 算法、编译器与 GPU 实现。",
+      "takeaways": [
+        "比较端到端延迟时，要同时核对模型、精度与硬件。",
+        "文中项目计划记录于 11 月。12 月的目标平台是 RTX 4080 SUPER，当前进度请看路线图。"
+      ],
+      "next_page": "fhe-three-topics.html",
+      "prerequisite": "建议先了解 CKKS 密文和自举的基本概念。",
+      "visual_guide": "transfers",
+      "language": "zh-Hans",
+      "dollar_math": true
+    },
+    {
+      "source": "docs/fhe-three-topics.md",
+      "url": "fhe-three-topics.html",
+      "title": "FHE 的三个进展",
+      "group": "Research",
+      "summary": "从自举、可验证求值到机密竞拍，了解三个应用问题。",
+      "takeaways": [
+        "密文计算、结果验证和解密权限是三个不同的问题。"
+      ],
+      "next_page": "ckks-fourier-functional-bootstrap.html",
+      "prerequisite": "建议先了解 CKKS 密文和自举的基本概念。",
+      "visual_guide": "towers",
+      "language": "zh-Hans",
+      "dollar_math": true
+    },
+    {
+      "source": "docs/ckks-fourier-functional-bootstrap.md",
+      "url": "ckks-fourier-functional-bootstrap.html",
+      "title": "OpenFHE 的 CKKS 功能自举",
+      "group": "Research",
+      "summary": "了解 OpenFHE 1.6.1 中的 CKKS 功能自举。",
+      "takeaways": [
+        "功能自举可以在刷新密文时近似计算指定函数。"
+      ],
+      "next_page": "fhe-gpu-asic-inference-benchmarks.html",
+      "prerequisite": "建议先了解 CKKS 密文和自举的基本概念。",
+      "visual_guide": "butterfly",
+      "language": "zh-Hans",
+      "dollar_math": true
+    },
+    {
+      "source": "docs/fhe-gpu-asic-inference-benchmarks.md",
+      "url": "fhe-gpu-asic-inference-benchmarks.html",
+      "title": "GPU 与 ASIC 的密态推理基准",
+      "group": "Research",
+      "summary": "比较 GPU 与 ASIC 上的自举和密态推理基准。",
+      "takeaways": [
+        "阅读基准时区分实测值与模拟值，并检查计时范围。"
+      ],
+      "next_page": "project.html",
+      "prerequisite": "建议先了解 CKKS 密文和自举的基本概念。",
+      "visual_guide": "transfers",
+      "language": "zh-Hans",
+      "dollar_math": true
     }
   ]
 }

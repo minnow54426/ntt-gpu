@@ -17,9 +17,9 @@ actual configuration and final total before renting.
 
 ## What we are renting for
 
-The first primary-device session verifies the RTX 5090 environment and runs the
-current native CUDA checks. The [offline preparation](offline-gpu-preparation.md) is complete;
-the [D11 hardware gate](openfhe-integration-plan.md) remains open. Learning,
+This November survey originally targeted the RTX 5090. The current
+[RTX 4080 SUPER queue](next-gpu-rental.md) prioritizes verified Nsight
+Compute access. Learning,
 documentation, host testing and most build preparation can continue on a CPU.
 
 | Requirement | Project choice |
@@ -256,9 +256,8 @@ its data exist.
 5. **Export evidence and end billing.** Save logs and cost records, then stop or
    delete according to the provider's resource rules. Perform analysis offline.
 
-The next primary-device evidence is a reproducible RTX 5090 session on the
-current source. The later [Ada run](batch40-native-analysis.md) does not close
-that gate. Keep D11 open until its required evidence exists. Revisit 96 GB cards or H100/H200/B200
+Use the [current plan](openfhe-integration-plan.md) for acceptance criteria.
+Revisit 96 GB cards or H100/H200/B200
 after measuring residency and complete-workload performance.
 
 ## Sources and freshness

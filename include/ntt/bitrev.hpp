@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 
 // Host+device qualifier (mirrors mod_arith.hpp): the CUDA kernels call
@@ -53,6 +54,8 @@ inline void bit_reverse_permute(std::vector<uint64_t> &v) {
   const uint64_t n = v.size();
   if (n < 2)
     return;
+  if (n & (n - 1))
+    throw std::invalid_argument("bit reversal requires a power-of-two length");
   const uint64_t lg = log2_of_pow2(n);
   for (uint64_t i = 0; i < n; ++i) {
     const uint64_t j = bit_reverse(i, lg);

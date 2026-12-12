@@ -96,8 +96,14 @@ class MathPreserver(Preprocessor):
         # Inline code and fenced-code placeholders must stay literal.
         pattern = r"`+[^`\n]*`+|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]"
 
+        if self.md.dollar_math:
+            # Opt in per article. Rental surveys use dollar signs for prices.
+            pattern += r"|(?<![\\$])\$(?![\s$])[^$\n]+?(?<!\s)\$(?!\$)"
+
         def preserve(match):
             value = match.group()
+            if value.startswith("$"):
+                value = r"\(" + value[1:-1] + r"\)"
             if value.startswith("`"):
                 return value
             return self.md.htmlStash.store(
@@ -156,7 +162,7 @@ a comparison with the fastest possible parallel CPU code.</p>
 Ratios are approximate because the published medians are rounded.</p></div>'''
 
 
-def render_markdown(text):
+def render_markdown(text, *, dollar_math=False):
     if "<!-- GPU_CPU_COMPARISON -->" in text:
         text = text.replace("<!-- GPU_CPU_COMPARISON -->", gpu_cpu_comparison())
     converter = markdown.Markdown(
@@ -164,6 +170,7 @@ def render_markdown(text):
         extension_configs={"toc": {"permalink": "¶", "toc_depth": "2-3"}},
         output_format="html",
     )
+    converter.dollar_math = dollar_math
     rendered = converter.convert(text)
     rendered = re.sub(
         r"<li>\[([ xX])\] ",
@@ -417,6 +424,7 @@ def shell(page, content, pages, revision, repository, toc="", legacy_head="", pu
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="{description}">
+<link rel="icon" type="image/svg+xml" href="{prefix}/notebook.svg">
 <link rel="canonical" href="{escape(urljoin(public_base_url, current), quote=True)}">
 <title>{title} · ntt-gpu</title>
 {legacy_head}
@@ -470,7 +478,7 @@ def shell(page, content, pages, revision, repository, toc="", legacy_head="", pu
 def checkpoint():
     text = (ROOT / "docs/openfhe-integration-plan.md").read_text()
     result = {}
-    for key in ("Working day", "Active phase", "Active task", "Next gate"):
+    for key in ("Working day", "Active phase", "Active task", "Next gate", "Overall state"):
         match = re.search(rf"^\| {key} \| (.*?) \|$", text, re.MULTILINE)
         if not match:
             raise ValueError(f"Integration plan missing tracker field: {key}")
@@ -534,8 +542,8 @@ def home_content(pages, entries):
   </div>
 </div>
 <div class="site-evidence-strip">
-  <div><span class="site-evidence-label">Verified</span><strong><span class="site-status-dot"></span> Temporary GPU baseline passed</strong><p>Recorded answer checks, memory/threading checks and timings.</p></div>
-  <div><span class="site-evidence-label">Still pending</span><strong><span class="site-pending-dot"></span> Refreshed GPU validation</strong><p>Check native correctness and profiler access on the RTX 4080 SUPER.</p></div>
+  <div><span class="site-evidence-label">Verified</span><strong><span class="site-status-dot"></span> RTX 4080 SUPER baseline passed</strong><p>December 5 · Both schedules passed the native tests and 56 sanitizer runs in total.</p></div>
+  <div><span class="site-evidence-label">Still pending</span><strong><span class="site-pending-dot"></span> Hardware counters</strong><p>Nsight Compute access is needed to measure SM activity, L2 sectors and DRAM bytes.</p></div>
   <div><span class="site-evidence-label">Current record</span><strong>{escape(latest)}</strong><p>Latest published journal entry.</p></div>
 </div>
 <section class="site-article" aria-labelledby="reading-path">
@@ -544,14 +552,14 @@ def home_content(pages, entries):
 <ol>
 <li><a href="butterfly-explained.html">Learn the NTT and butterflies</a> with small numerical examples.</li>
 <li><a href="gpu-ntt-explained.html">See how the GPU divides the work</a>, then trace one thread in the <a href="ntt-65536-work-distribution.html">65536-point explorer</a>.</li>
-<li><a href="batch40-native-analysis.html">Read the measured results</a> or <a href="project.html">build the project</a>.</li>
+<li><a href="paired-ntt-native-analysis.html">Read the measured results</a> or <a href="project.html">build the project</a>.</li>
 </ol>
 <h2 id="visual-guides">Learn by moving one thing at a time</h2>
 <p>Start with a labelled diagram, choose a step and read its exact values. Use the two-dimensional diagram and text values to trace each change. These teaching examples do not run CUDA workloads.</p>
 <div class="site-visual-guides">{''.join(f'<a href="{route}#visual-{kind}"><strong>{title}</strong><span>{description}</span></a>' for kind, (title, route, description) in VISUAL_GUIDES.items())}</div>
 <h2 id="next-step">What comes next?</h2>
 <p>The <a href="rtx-4080-super.html">RTX 4080 SUPER</a> is our primary target. Earlier RTX 4080 runs retain their own measurements.</p>
-<p>Use the <a href="next-gpu-rental.html">current GPU session queue</a> for commands and the <a href="openfhe-integration-plan.html#live-tracker">live tracker</a> for acceptance requirements. D11/P2 stays open until its required evidence is recorded.</p>
+<p>Use the <a href="next-gpu-rental.html">current GPU session queue</a> for commands and the <a href="openfhe-integration-plan.html#live-tracker">live tracker</a> for acceptance requirements. {escape(state['Overall state'])}</p>
 <details><summary>Useful words before you start</summary>
 <ul>
 <li><strong>Modulo q:</strong> keep the remainder after division by q. For example, 20 modulo 17 is 3.</li>
@@ -617,6 +625,8 @@ def concise_article(page, full_content):
     journal = page["group"] == "Daily journal"
     lesson = page["source"].endswith(".html")
     label = "Dated work record" if journal else "Interactive lesson" if lesson else "Detailed guide"
+    if page.get("language"):
+        full_content = f'<div lang="{escape(page["language"], quote=True)}">{full_content}</div>'
     title = escape(page["title"])
     points = page.get("takeaways", [page["summary"]])
     brief = (
@@ -682,6 +692,31 @@ transform helps multiply them. OpenFHE is the library this project aims to accel
 </section>"""
 
 
+def install_generated(staged, destination):
+    """Install a complete directory on the same filesystem, restoring on failure."""
+    if destination.is_symlink():
+        raise ValueError("Refusing to replace a symlink at the documentation output")
+    if not destination.exists():
+        staged.rename(destination)
+        return
+    if not destination.is_dir():
+        raise ValueError("Expected a generated directory")
+    # Keep the backup outside the staging tree so even a failed restore
+    # cannot remove the previous site during temporary directory cleanup.
+    backup = Path(tempfile.mkdtemp(prefix=".previous-site-", dir=destination.parent))
+    try:
+        destination.rename(backup / "site")
+        try:
+            staged.rename(destination)
+        except BaseException:
+            (backup / "site").rename(destination)
+            raise
+    finally:
+        if not (backup / "site").exists():
+            backup.rmdir()
+    shutil.rmtree(backup)
+
+
 def build(*, beginner=False):
     catalog = read_catalog()
     pages = beginner_pages(catalog) if beginner else catalog["pages"]
@@ -693,7 +728,7 @@ def build(*, beginner=False):
     destination_root = BEGINNER_OUTPUT if beginner else OUTPUT
     destination_root.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="docs-site-", dir=destination_root.parent) as staging:
-        output = Path(staging)
+        output = Path(staging) / "site"
         shutil.copytree(ROOT / "docs/site-assets", output / "assets")
         if not beginner:
             shutil.copytree(ROOT / "docs/vendor", output / "vendor")
@@ -743,7 +778,7 @@ def build(*, beginner=False):
                 write_page(page, concise_article(page, '<div class="site-legacy">' + body + "</div>"),
                            legacy_head=head)
             else:
-                body, toc, _ = render_markdown(text)
+                body, toc, _ = render_markdown(text, dollar_math=page.get("dollar_math", False))
                 body = rewrite_links(body, page["source"], page["url"], routes, repository, revision)
                 body = preserve_title_anchor(body)
                 content = concise_article(page, '<article class="site-article">' + body + "</article>")
@@ -768,11 +803,7 @@ def build(*, beginner=False):
         )
         (output / ".nojekyll").touch()
         count = check_links(output)
-        if destination_root.is_symlink():
-            raise ValueError("Refusing to replace a symlink at the documentation output")
-        if destination_root.exists():
-            shutil.rmtree(destination_root)
-        shutil.copytree(output, destination_root)
+        install_generated(output, destination_root)
     print(f"Built {count} HTML pages, including {len(entries)} journal entries.")
     print(f"Validated local links and fragments. Output: {destination_root}")
 

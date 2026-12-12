@@ -61,10 +61,8 @@ class Download {
   std::shared_ptr<detail::State> state_;
   std::shared_ptr<detail::Operation> operation_;
   std::shared_ptr<detail::HostStorage> storage_;
-  PolynomialLayout layout_{};
-  mutable bool validated_ = false;
   Download(std::shared_ptr<detail::State>, std::shared_ptr<detail::Operation>,
-           std::shared_ptr<detail::HostStorage>, PolynomialLayout);
+           std::shared_ptr<detail::HostStorage>);
   friend class Session;
 public:
   Download() = default;

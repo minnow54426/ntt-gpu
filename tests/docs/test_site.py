@@ -78,6 +78,14 @@ values[i] = a < b;
         self.assertIn("checked", html)
         self.assertIn("a &lt; b", html)
 
+    def test_dollar_math_is_opt_in_and_preserves_code_and_prices(self):
+        html, _, _ = site.render_markdown(r"设 $a_i=\psi^i$，保留 `$x$`。", dollar_math=True)
+        self.assertIn(r"\(a_i=\psi^i\)", html)
+        self.assertIn("<code>$x$</code>", html)
+        prices, _, _ = site.render_markdown("**$10–$15**")
+        self.assertIn("$10–$15", prices)
+        self.assertNotIn("site-math", prices)
+
     def test_math_survives_but_code_is_literal(self):
         source = r"""# Formula
 
@@ -216,9 +224,11 @@ class RoutingTests(unittest.TestCase):
 
     def test_home_shows_current_evidence_without_old_pending_message(self):
         home = site.home_content(site.read_catalog()['pages'], site.read_journal())
-        self.assertIn('Temporary GPU baseline passed', home)
-        self.assertIn('Refreshed GPU validation', home)
-        self.assertIn('batch40-native-analysis.html', home)
+        self.assertIn('RTX 4080 SUPER baseline passed', home)
+        self.assertIn('Hardware counters', home)
+        self.assertIn(site.checkpoint()['Overall state'], home)
+        self.assertNotIn('D11/P2 stays open', home)
+        self.assertIn('paired-ntt-native-analysis.html', home)
         self.assertIn('id="all-pages"', home)
         self.assertNotIn('CUDA source exists', home)
         self.assertNotIn('Implementation sequence', home)
@@ -329,6 +339,17 @@ class WebsiteExportTests(unittest.TestCase):
                 (destination / "obsolete.html").write_text("Old generated output")
                 website.export(personal)
                 self.assertFalse((destination / "obsolete.html").exists())
+
+    def test_failed_install_restores_previous_site(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            previous = root / "live"
+            previous.mkdir()
+            (previous / "index.html").write_text("original")
+            with self.assertRaises(FileNotFoundError):
+                site.install_generated(root / "missing", previous)
+            self.assertEqual((previous / "index.html").read_text(), "original")
+            self.assertEqual(list(root.iterdir()), [previous])
 
     def test_unmanaged_files_are_never_overwritten(self):
         with tempfile.TemporaryDirectory() as temporary:

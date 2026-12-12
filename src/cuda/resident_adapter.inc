@@ -167,7 +167,11 @@ struct Context : std::enable_shared_from_this<Context> {
     }
     catch (...) { return false; }
   }
-  void initialize(std::shared_ptr<DeviceNttRegistry> scoped_cache) {
+  size_t table_bytes() const {
+    return checked_product(checked_product(base.towers.size(),
+           2 * (base.parameters->n() + 1) + 2), sizeof(uint64_t));
+  }
+  void initialize(std::shared_ptr<DeviceNttRegistry> scoped_cache, resident::Limits limits) {
     DeviceGuard guard(device);
     CHECK_CUDA(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
     context_id = current_context_id();
@@ -187,6 +191,8 @@ struct Context : std::enable_shared_from_this<Context> {
         return;
       }
     } else {
+      require(table_bytes() <= limits.device_bytes && table_bytes() <= limits.host_bytes,
+              "private CUDA plan exceeds resident setup budget");
       private_tables = std::make_unique<DeviceTables>(runtime);
     }
     try {
@@ -276,15 +282,16 @@ class Driver final : public transport::Driver {
     require(out.context == context_, "foreign CUDA event"); return out;
   }
 public:
-  Driver(PolynomialLayout p, int ordinal, std::shared_ptr<DeviceNttRegistry> scoped_cache)
+  Driver(PolynomialLayout p, int ordinal, std::shared_ptr<DeviceNttRegistry> scoped_cache,
+         resident::Limits limits)
       : context_(std::make_shared<Context>(std::move(p), ordinal)) {
-    context_->initialize(std::move(scoped_cache));
+    context_->initialize(std::move(scoped_cache), limits);
   }
   int ordinal() const override { return context_->device; }
   const PolynomialLayout &layout() const override { return context_->base; }
   size_t constant_bytes() const override {
-    return checked_product(checked_product(context_->base.towers.size(),
-           2 * (context_->base.parameters->n() + 1) + 2), sizeof(uint64_t));
+    // The registry already reserves shared tables against its own budget.
+    return context_->shared_tables ? 0 : context_->table_bytes();
   }
   void check_health() const override { DeviceGuard guard(ordinal()); context_->healthy(); }
   std::unique_ptr<transport::Buffer> allocate(size_t n) override { return std::make_unique<Buffer>(context_, n); }
@@ -424,11 +431,8 @@ resident::Session make_session(const PolynomialLayout &p, int device, resident::
   proposal::require(p.domain == proposal::Domain::Coefficient && p.order == proposal::Order::Natural &&
                     p.parameters->n() <= 65536 && p.towers.size() <= 65535 && device >= 0 && limits.operations,
                     "unsupported resident CUDA session");
-  const auto constant_bytes = proposal::checked_product(proposal::checked_product(p.towers.size(),
-      2 * (p.parameters->n() + 1) + 2), sizeof(uint64_t));
-  proposal::require(constant_bytes <= limits.device_bytes && constant_bytes <= limits.host_bytes,
-                    "CUDA plan exceeds resident setup budget");
-  return resident::Session(std::make_shared<Driver>(p, device, std::move(cache)), limits);
+  proposal::require(limits.device_bytes && limits.host_bytes, "empty CUDA workspace budget");
+  return resident::Session(std::make_shared<Driver>(p, device, std::move(cache), limits), limits);
 }
 } // namespace ntt::cuda::resident_impl
 
