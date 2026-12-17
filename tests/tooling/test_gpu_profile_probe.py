@@ -37,11 +37,31 @@ def sqlite_trace(path, kernel, label):
 
 
 def profile_stdout():
-    return '\n'.join(json.dumps(row) for row in (
-        dict(type='workload', profiled=True, n=65536, towers=3,
-             transform_schedule='group_twiddle_ct', moduli=[1 << 59] * 3),
-        dict(type='complete', operations=3),
-    )) + '\n'
+    from benchmark_report import RESIDENT_CHAIN_OPERATIONS
+    rows = [dict(type='workload', schema=1, profiled=True, n=65536, towers=3,
+                 seed=7492057, samples=2, warmups=1, timing='host_wall_resident_chain',
+                 setup_included=False, input_policy='fixed_seed_reset_outside_timer',
+                 transform_schedule='group_twiddle_ct',
+                 moduli=[576460752308273153, 576460752315482113, 576460752319021057],
+                 roots=[198324464087967084, 503101380146905654, 375260571340217685])]
+    for op in sorted(RESIDENT_CHAIN_OPERATIONS):
+        rows.extend(dict(type='sample', operation=op, iteration=i, milliseconds=1) for i in range(2))
+        rows.append(dict(type='summary', operation=op, count=2, mean_ms=1, median_ms=1,
+                         p5_ms=1, p95_ms=1))
+    rows.append(dict(type='complete', operations=3))
+    return '\n'.join(map(json.dumps, rows)) + '\n'
+
+
+def measured_trace(path):
+    sqlite_trace(path, probe.STRIDED_KERNEL, 'ntt.sample')
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute('DELETE FROM CUPTI_ACTIVITY_KIND_KERNEL')
+        for start in range(1, 61, 10):
+            if start != 1:
+                db.execute('INSERT INTO NVTX_EVENTS VALUES (?, ?, NULL, 2)', (start, start+9))
+            for offset in (1, 5):
+                db.execute('INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (?, ?, 1)',
+                           (start+offset, start+offset+2))
 
 
 class ProfileEvidenceTests(unittest.TestCase):
@@ -80,6 +100,9 @@ class ProfileEvidenceTests(unittest.TestCase):
     def test_profile_requires_correct_workload_and_completion(self):
         raw = profile_stdout()
         self.assertTrue(probe.completed_profile(raw))
+        self.assertFalse(probe.completed_profile(raw.replace('198324464087967084', '0')))
+        self.assertFalse(probe.completed_profile(raw.replace('7492057', '1')))
+        self.assertFalse(probe.completed_profile(raw.splitlines()[0] + '\n' + raw.splitlines()[-1]))
         self.assertFalse(probe.completed_profile(raw.splitlines()[0]))
         self.assertFalse(probe.completed_profile(raw.replace('65536', '4096')))
         self.assertFalse(probe.completed_profile(raw.replace('"profiled"', '"simulation": true, "profiled"')))
@@ -100,6 +123,21 @@ class ProfileEvidenceTests(unittest.TestCase):
             raw = raw_csv(name, probe.ACCESS_METRICS, [10, 3, 1])
             self.assertEqual(len(probe.counter_launches(raw, probe.ACCESS_KERNEL, probe.ACCESS_METRICS)),
                              expected)
+
+    def test_timeline_requires_two_forwards_per_measured_operation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'trace.sqlite'
+            measured_trace(path)
+            self.assertTrue(probe.complete_timeline(path))
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('UPDATE CUPTI_ACTIVITY_KIND_KERNEL SET start=12,end=14 WHERE start=2')
+            self.assertFalse(probe.complete_timeline(path))
+
+    def test_impossible_resource_counts(self):
+        for occupancy, registers in [(432, 30), (50, 0), (50, 1.5), (50, 256)]:
+            raw = raw_csv(probe.STRIDED_KERNEL, probe.STRIDED_METRICS,
+                          [1, 2, 3, 64, 8, occupancy, registers])
+            self.assertEqual(probe.counter_launches(raw, probe.STRIDED_KERNEL, probe.STRIDED_METRICS), [])
 
     def test_long_form_counters_and_strided_ratio(self):
         text = 'ID,Process ID,Kernel Name,Metric Name,Metric Value\n' + '\n'.join(
@@ -122,7 +160,7 @@ class FakeBatch:
             access_only=access_only, cuda_root=Path('/cuda'), openfhe_prefix=Path('/openfhe'),
             prepared_vectors=directory / 'prepared', jobs=2,
         )
-        self.report = dict(target=dict(cuda_architecture='89'), stages=[],
+        self.report = dict(source_commit='a'*40, target=dict(cuda_architecture='89'), stages=[],
                            gpu_execution='NOT_RUN')
         self.commands = {}
         self.blocked = blocked
@@ -146,7 +184,7 @@ class FakeBatch:
         elif name == 'strided-trace':
             result = profile_stdout()
         elif name == 'strided-trace-export':
-            sqlite_trace(self.output / 'strided-trace.sqlite', probe.STRIDED_KERNEL, 'ntt.sample')
+            measured_trace(self.output / 'strided-trace.sqlite')
         elif name.endswith('-counters'):
             if self.blocked:
                 status, result = 'FAIL', 'ERR_NVGPUCTRPERM\n'
@@ -215,6 +253,14 @@ class FocusedRunTests(unittest.TestCase):
                 self.assertEqual(summary['timeline']['status'], 'CONFIRMED')
                 self.assertEqual(batch.report['status'], 'FOCUSED_CHECKS_WITH_LIMITATIONS'
                                  if omit_isolation_marker else 'FOCUSED_CHECKS_RECORDED')
+                # A different primitive root still passes the local root test.
+                # Counter and trace runs must use the exact same parameters.
+                path = batch.output / 'strided-counters.log'
+                root = 198324464087967084
+                alternate = pow(root, 3, 576460752308273153)
+                path.write_text(path.read_text().replace(str(root), str(alternate)))
+                self.assertTrue(probe.completed_profile(path.read_text()))
+                self.assertEqual(probe.summarize(batch.output)['strided']['status'], 'UNVERIFIED')
             elif blocked:
                 self.assertEqual(summary['timeline']['status'], 'UNVERIFIED')
                 self.assertEqual(batch.report['status'], 'FOCUSED_CHECKS_WITH_LIMITATIONS')
@@ -230,14 +276,22 @@ class FocusedRunTests(unittest.TestCase):
                 probe.vector_name(*probe.PROFILE_CELL): 'vector-hash'})
             rows = [dict(n=65536, towers=3, prime_bits=60, operation='gpu_forward', timing=timing)
                     for timing in ('cuda_event_resident_and_pinned_copy', 'host_wall_gpu_public_call')]
-            focused = dict(device=current, source_commit='current', vector_sha256='vector-hash',
+            profile = probe.completed_profile(profile_stdout())
+            folder = root / 'paired/group_twiddle_ct'
+            folder.mkdir(parents=True)
+            (folder / 'report.json').write_text(json.dumps({'benchmark_summaries': {
+                'benchmark-n65536-k3-b60-chain': {'workload': profile}}}))
+            focused = dict(device=current, source_commit='a'*40, vector_sha256='vector-hash',
+                           profile_workload=profile,
                            trace='CONFIRMED', access=dict(status='CONFIRMED'),
                            strided=dict(status='CONFIRMED'), timeline=dict(status='CONFIRMED'))
             with patch('analyze_gpu_batch.analyze', return_value=({'group_twiddle_ct': context}, rows, [])):
                 result = probe.compare_baseline(focused, root)
                 self.assertTrue(result['ready_for_bottleneck_review'])
                 self.assertEqual(result['baseline_forward_timings'], rows)
-                for incomplete in [dict(trace='UNVERIFIED'), dict(access={'status': 'BLOCKED'})]:
+                for incomplete in [dict(trace='UNVERIFIED'), dict(access={'status': 'BLOCKED'}),
+                                   dict(source_commit=None), dict(source_commit=123),
+                                   dict(profile_workload=dict(profile, roots=[]))]:
                     self.assertFalse(probe.compare_baseline(dict(focused, **incomplete), root)
                                      ['ready_for_bottleneck_review'])
                 for field in ('same_source', 'same_instance', 'same_driver'):

@@ -190,6 +190,17 @@ void abandonment_and_bad_output() {
   equal(output.wait_values(), naive(p, a, b), "close with live output drains before destruction");
   output = {};
   check(d->trace->live_buffers == 0 && d->trace->live_events == 0, "abandonment cleanup");
+  auto interrupted = std::make_shared<HostDriver>(p);
+  Session draining(interrupted);
+  auto first = draining.upload(a);
+  first.readiness().wait();
+  interrupted->trace->async_fail_at = 2;
+  auto unfinished = draining.multiply(a, b);
+  rejects([&] { draining.close(); }, "close must report cancelled queue");
+  check(first.readiness().query().outcome == Outcome::Succeeded &&
+            unfinished.completion().query().outcome == Outcome::Failed &&
+            draining.stats().quiescent, "drain preserves completed prefix and fails cancelled work");
+  rejects([&] { unfinished.wait_values(); }, "cancelled staging must never be readable");
   auto corrupt = std::make_shared<HostDriver>(p); Session s(corrupt);
   corrupt->trace->corrupt_download = true;
   auto result = s.multiply(a, b);

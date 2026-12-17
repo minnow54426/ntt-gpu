@@ -120,7 +120,7 @@ int main(int argc, char **argv) try {
   const auto p = special_primes(vector);
   auto qp = q;
   qp.insert(qp.end(), p.begin(), p.end());
-  const auto parameters = Parameters::create(vector.n, q, p, 3);
+  const auto parameters = Parameters::create(vector.n, q, p, std::min<size_t>(3, q.size()));
   const PolynomialLayout full{parameters, q.size(), qp_basis(*parameters, q.size()),
                               Domain::Coefficient, Order::Natural};
   const PolynomialLayout source{parameters, q.size(), q_prefix(*parameters, q.size()),

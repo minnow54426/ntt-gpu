@@ -54,11 +54,15 @@ in device global memory, not CUDA's special `__constant__` memory.
 
 The synchronous wrapper also owns two operand buffers. The resident API
 allocates buffers for its operation chain and keeps their lifetimes separate
-from the parameter tables. Tables are reused within an existing transform
-or session; a device-wide cache across sessions is not implemented.
+from the parameter tables. In one CUDA context, overlapping sessions can
+share one upload when their ordered primes, roots, dimension and table
+layout match. The default path releases the tables after the last lease.
+An experimental cache can keep idle tables for the next session and evict
+the least recently used ones when space is needed. This policy still
+needs native testing.
 
 **Read the code:** [setup and buffer layout](../src/cuda/ntt_kernels.cu#L255),
-[resident parameter storage](../src/cuda/resident_adapter.inc#L69).
+[resident parameter storage](../src/cuda/resident_adapter.inc#L146).
 
 ## Why the forward NTT uses two passes
 
@@ -121,8 +125,8 @@ the GPU combine nearby accesses. Local distances 128 down to 1 are also
 the global distances. The block writes the row back after eight stages.
 There is no physical matrix transpose between passes.
 
-**Read the code:** [column kernel](../src/cuda/ntt_kernels.cu#L101),
-[row kernel](../src/cuda/ntt_kernels.cu#L167),
+**Read the code:** [column kernel](../src/cuda/ntt_kernels.cu#L102),
+[row kernel](../src/cuda/ntt_kernels.cu#L168),
 [launch sequence](../src/cuda/ntt_kernels.cu#L286).
 
 ## How a thread finds its butterfly
@@ -161,7 +165,7 @@ outputs. `__syncthreads()` follows the initial load and every stage. The
 second kernel begins after the first in the same stream, giving a boundary
 across blocks. A block barrier alone cannot coordinate different blocks.
 
-**Read the code:** [shared stage helper](../include/ntt/transform_stage.hpp#L43),
+**Read the code:** [shared stage helper](../include/ntt/transform_stage.hpp#L53),
 [address explorer](ntt-65536-work-distribution.html).
 
 ## Butterfly equations and the negacyclic invariant
@@ -193,7 +197,7 @@ At `D = 1`, each remainder is a constant: one polynomial evaluation.
 After the first stage, `u` and `v` are therefore partial remainder values,
 not untouched original coefficients.
 
-The [twiddle builder](../include/ntt/transform_stage.hpp#L20) stores
+The [twiddle builder](../include/ntt/transform_stage.hpp#L21) stores
 `T[j] = psi^bit_reverse(j, 16) mod q`, where `psi` has order `2N`.
 For global pair distance `D`, let `m = N / (2D)` and let `g` be the
 global group number. Every pair in that group uses `T[m + g]`.
@@ -230,9 +234,9 @@ For N=65,536, a forward NTT uses **two kernel launches**. An inverse uses
 **three**, including scaling. The final scaling has not been fused into
 the preceding pass. The result is a natural-order coefficient array.
 
-**Read the code:** [inverse row pass](../src/cuda/ntt_kernels.cu#L193),
-[inverse column pass](../src/cuda/ntt_kernels.cu#L132),
-[scaling kernel](../src/cuda/ntt_kernels.cu#L236).
+**Read the code:** [inverse row pass](../src/cuda/ntt_kernels.cu#L194),
+[inverse column pass](../src/cuda/ntt_kernels.cu#L133),
+[scaling kernel](../src/cuda/ntt_kernels.cu#L237).
 
 ## Modular arithmetic and its current cost
 
@@ -296,9 +300,9 @@ the same launch helpers on its owned stream, allowing callers to keep
 arrays on the device across more operations. The two forward transforms
 are ordered on that stream, not launched concurrently on separate streams.
 
-**Read the code:** [pointwise kernel](../src/cuda/ntt_kernels.cu#L220),
-[public multiply](../src/cuda/ntt_kernels.cu#L466),
-[resident driver](../src/cuda/resident_adapter.inc#L172).
+**Read the code:** [pointwise kernel](../src/cuda/ntt_kernels.cu#L221),
+[public multiply](../src/cuda/ntt_kernels.cu#L456),
+[resident driver](../src/cuda/resident_adapter.inc#L274).
 
 ## Basis conversion and Hybrid kernels
 
@@ -333,7 +337,7 @@ also adds the scaled `c0` term; the special P towers have a zero residue
 for that term. A CKKS rotation therefore involves key switching and a
 permutation, rather than simply moving array entries by a fixed offset.
 
-**Read the code:** [four resident kernel bodies](../src/cuda/resident_adapter.inc#L17),
+**Read the code:** [four resident kernel bodies](../src/cuda/resident_adapter.inc#L66),
 [basis formula](../include/ntt/basis_conversion.hpp#L16),
 [correction, accumulation and rotation helpers](../include/ntt/resident_conversion.hpp),
 [OpenFHE operation graph](openfhe-hybrid-operation-graph.md).

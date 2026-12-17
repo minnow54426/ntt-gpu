@@ -240,9 +240,9 @@
       "url": "paired-ntt-native-analysis.html",
       "title": "Paired Ada NTT results",
       "group": "Results",
-      "summary": "Compare device-event and host-call results from the November 19 Ada batch.",
+      "summary": "Compare GPU events and full calls across the November and December Ada runs.",
       "takeaways": [
-        "Group twiddles improved all eight device-event NTT workloads, with median legacy/group ratios around 1.5.",
+        "On December 5 the median forward legacy/group ratio was 1.44× for GPU events and 0.84× for full calls.",
         "Resident-interface repeats show much smaller differences. Measure allocation, parameter and transfer costs before selecting the next optimization."
       ],
       "next_page": "basis-conversion-preparation.html",

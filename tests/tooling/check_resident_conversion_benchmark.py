@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from benchmark_report import validate_jsonl
+from check_resident_towers import check_counts
 
 program, vector = sys.argv[1:]
 result = subprocess.run([program, vector, "1", "2"], check=True, capture_output=True, text=True)
@@ -43,3 +44,5 @@ with TemporaryDirectory() as directory:
     bad = subprocess.run([program, vector, '1', '2', reference],
                          capture_output=True, text=True)
     assert bad.returncode != 0 and 'differs from pinned OpenFHE' in bad.stderr
+
+check_counts(program, 'host_wall_resident_conversion')

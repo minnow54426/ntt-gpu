@@ -13,6 +13,7 @@
 //   <coeff 0 as decimal, arbitrary precision, in [0, Q)>   (N lines)
 
 #include "ntt/param_gen.hpp"
+#include <unordered_set>
 #include <charconv>
 #include <cstdint>
 #include <string_view>
@@ -81,8 +82,11 @@ inline VectorFile read_vector(std::istream &in) {
 
   // Per-limb (q, psi) pairs chosen by tests/oracle/gen_vectors.py: each q
   // satisfies (2n) | (q-1) and each psi has order exactly 2n mod its q.
+  std::unordered_set<uint64_t> seen;
   for (uint64_t k = 0; k < num_primes; ++k) {
     vf.q.push_back(parse_unsigned(next()));
+    if (!seen.insert(vf.q.back()).second)
+      throw std::invalid_argument("vector file: duplicate modulus");
     vf.psi.push_back(parse_unsigned(next()));
     detail::validate_root(vf.n, vf.q.back(), vf.psi.back());
   }
@@ -101,6 +105,29 @@ inline VectorFile read_vector(std::istream &in) {
   }
   if (p != t.size() || in.bad())
     throw std::runtime_error("vector file: unexpected trailing data or read error");
+  // Compare with Q once using the largest coefficient. Stop growing the
+  // decimal product as soon as it has more digits than any input.
+  std::string_view largest = "0";
+  for (const auto &digits : vf.coeffs) {
+    const auto first = digits.find_first_not_of('0');
+    if (first == std::string::npos) continue;
+    const auto value = std::string_view(digits).substr(first);
+    if (value.size() > largest.size() || (value.size() == largest.size() && value > largest))
+      largest = value;
+  }
+  std::string product = "1";
+  for (auto prime : vf.q) {
+    __uint128_t carry = 0;
+    for (auto digit = product.rbegin(); digit != product.rend(); ++digit) {
+      carry += static_cast<__uint128_t>(*digit - '0') * prime;
+      *digit = static_cast<char>('0' + carry % 10);
+      carry /= 10;
+    }
+    if (carry) product.insert(0, std::to_string(static_cast<uint64_t>(carry)));
+    if (product.size() > largest.size()) return vf;
+  }
+  if (product.size() < largest.size() || largest >= product)
+    throw std::invalid_argument("vector file: coefficient outside [0,Q)");
   return vf;
 }
 

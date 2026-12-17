@@ -85,9 +85,8 @@ inline std::vector<uint64_t> find_primes(uint64_t n, uint64_t count,
     throw std::invalid_argument("prime width must be in [2, 63]");
   const uint64_t step = 2 * n;
   const uint64_t lower = uint64_t{1} << (bits - 1);
-  // Keep the established parameter sequence, including the only possible
-  // candidate when the lower bound itself equals the step (e.g. N=2, q=5).
-  uint64_t q = lower == step ? step + 1 : (lower / step + 1) * step + 1;
+  // Both bounds are powers of two. The larger is the first eligible multiple.
+  uint64_t q = (lower < step ? step : lower) + 1;
   std::vector<uint64_t> primes;
   while (primes.size() < count) {
     if (q >= (uint64_t{1} << bits))

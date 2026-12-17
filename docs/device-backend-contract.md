@@ -36,7 +36,7 @@ They add no CUDA or OpenFHE dependency to the standalone build.
 
 The [existing wrapper](cuda-buffer-dataflow.md) has separate ownership/input
 fixes. The [resident prototype](resident-operation-chain.md), added November 16,
-has host checks and compiled CUDA transport, with native verification pending.
+passed native checks on December 5. New cache cases still await GPU verification.
 Neither promotes this full proposal to a production backend.
 
 ## 2. Carry the complete polynomial identity

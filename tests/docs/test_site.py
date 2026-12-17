@@ -318,7 +318,14 @@ class WebsiteExportTests(unittest.TestCase):
             self.assertIn('aria-controls="site-section-nav"', kernel)
             self.assertIn('1,048,608', kernel)
             self.assertIn('eight kernel launches', kernel)
-            self.assertIn('src/cuda/ntt_kernels.cu#L101', kernel)
+            for path, symbol in [('src/cuda/ntt_kernels.cu', 'void forward_strided_group_kernel('),
+                                 ('src/cuda/resident_adapter.inc', 'class Driver final'),
+                                 ('src/cuda/resident_adapter.inc', 'struct Context :'),
+                                 ('src/cuda/resident_adapter.inc', 'void resident_basis_kernel('),
+                                 ('include/ntt/transform_stage.hpp', 'void transform_stage(')]:
+                lines = (ROOT / path).read_text().splitlines()
+                number = next(i for i, line in enumerate(lines, 1) if symbol in line)
+                self.assertIn(f'{path}#L{number}"', kernel)
             self.assertIn('include/ntt/transform_stage.hpp', kernel)
 
     def test_nested_pages_return_to_personal_website_and_refresh_is_managed(self):

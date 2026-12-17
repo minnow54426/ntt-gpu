@@ -63,7 +63,11 @@ void test_invalid_inputs() {
   check(ntt::find_primes(2, 1, 3).front() == 5, "smallest prime");
   for (auto q : {3, 13, 25})
     rejects([&] { ntt::find_psi(q, 4); }, "invalid root search");
-  for (const auto *text : {"2x 1 5 2 COEFFS 0 1", "2 +1 5 2 COEFFS 0 1",
+  check(ntt::find_primes(16384, 1, 17).front() == 65537, "first eligible prime");
+  std::istringstream valid("2 2 5 2 13 5 COEFFS 00064 0");
+  check(ntt::read_vector(valid).coeffs.front() == "00064", "Q minus one");
+  for (const auto *text : {"2 2 5 2 5 2 COEFFS 1 2", "2 2 5 2 13 5 COEFFS 65 0",
+                           "2 1 5 2 COEFFS 5 6", "2x 1 5 2 COEFFS 0 1", "2 +1 5 2 COEFFS 0 1",
                            "2 1 5 -2 COEFFS 0 1", "2 1 5 2 COEFFS 0 1 2",
                            "2 1 0 2 COEFFS 0 1", "2 1 18446744073709551616 2 COEFFS 0 1"})
     rejects([&] { std::istringstream in(text); ntt::read_vector(in); }, "malformed vector");

@@ -60,7 +60,7 @@ int main(int argc, char **argv) try {
         {right.begin() + first, right.begin() + end});
     expected.insert(expected.end(), product.begin(), product.end());
   }
-  const auto parameters = Parameters::create(vector.n, towers, {}, 2);
+  const auto parameters = Parameters::create(vector.n, towers, {}, std::min<size_t>(2, tower_count));
   const PolynomialLayout layout{parameters, tower_count,
                                 q_prefix(*parameters, tower_count), Domain::Coefficient,
                                 Order::Natural};

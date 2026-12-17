@@ -84,6 +84,7 @@ struct State : std::enable_shared_from_this<State> {
   // Bounded tombstones remain after pins retire, including submissions that
   // throw before a completion handle can be returned.
   std::vector<std::shared_ptr<Operation>> operations;
+  size_t retired = 0; // Operations before this cursor have already released their pins.
   std::shared_ptr<State> flight_lease;
   std::exception_ptr error;
   std::exception_ptr drain_error = std::make_exception_ptr(std::runtime_error("resident quiescence unproven"));
@@ -183,7 +184,10 @@ struct State : std::enable_shared_from_this<State> {
   bool drain() noexcept {
     if (!driver->quiesce()) return false;
     quiescent = true;
-    for (auto &op : operations) retire(*op);
+    // A drained driver may have cancelled queued work after a failure.
+    try { driver->check_health(); }
+    catch (...) { if (!error) error = std::current_exception(); }
+    while (retired < operations.size()) retire(*operations[retired++]);
     flight_lease.reset();
     return true;
   }
@@ -199,9 +203,9 @@ struct State : std::enable_shared_from_this<State> {
     try {
       if (wait) driver->wait(*op->event);
       else if (!driver->ready(*op->event)) return;
-      for (auto &prior : operations) {
-        if (prior->record.operation.id > op->record.operation.id) break;
-        retire(*prior);
+      // Operation IDs start at one and follow submission order.
+      while (retired < op->record.operation.id) {
+        retire(*operations[retired++]);
         if (error) std::rethrow_exception(error);
       }
       if (op == operations.back()) {

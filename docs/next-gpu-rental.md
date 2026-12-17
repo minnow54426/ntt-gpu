@@ -199,8 +199,12 @@ requires eight frees during the reduction, an exact result from the live
 session, and twelve total frees after dropping the cache.
 When counter access succeeds, the batch also captures a CUDA/NVTX timeline for the
 prepared workload and collects counters for the group-twiddle forward
-strided pass. The timeline summary counts actual launches in the sample
-ranges and sums their kernel durations. For a standalone access check, replace `--focused` with
+strided pass. The profiler must record six non-overlapping measured windows,
+two per operation, with two strided forward launches in each. The trace and
+counter logs must contain complete samples and summaries with matching
+primes, roots, seed and schedule. Baseline review requires a recorded source
+commit and matching parameters from the validated resident chain. Check the
+reported revision against the intended build before accepting D14. For a standalone access check, replace `--focused` with
 `--access-only` and omit the prepared-vector and OpenFHE arguments.
 
 After transferring and verifying the archive, run `python3

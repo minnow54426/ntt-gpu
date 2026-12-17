@@ -43,7 +43,7 @@ def find_primes(n: int, count: int, bits: int = 46) -> list:
         raise ValueError("invalid prime search parameters")
     step = 2 * n
     lower = 1 << (bits - 1)
-    q = step + 1 if lower == step else (lower // step + 1) * step + 1
+    q = max(lower, step) + 1
     primes = []
     while len(primes) < count:
         if q >= (1 << bits):
@@ -87,6 +87,8 @@ def crt_reconstruct(limb_values: list, primes: list) -> int:
 
     limb_values: one *scalar* residue per prime, not per-limb arrays.
     """
+    if not primes or len(primes) != len(limb_values) or len(set(primes)) != len(primes):
+        raise ValueError("CRT needs one residue per distinct prime")
     for v in limb_values:
         if not isinstance(v, int):
             raise TypeError(
@@ -103,7 +105,7 @@ def crt_reconstruct(limb_values: list, primes: list) -> int:
 
 
 def read_vector_file(path: str):
-    n = None
+    import math
     q, psi, coeffs = [], [], []
     with open(path, encoding="utf-8") as f:
         tokens = [
@@ -116,17 +118,32 @@ def read_vector_file(path: str):
 
     def nxt():
         nonlocal pos
+        if pos >= len(tokens):
+            raise ValueError("truncated vector")
         tok = tokens[pos]
         pos += 1
         return tok
 
-    n = int(nxt())
-    num_primes = int(nxt())
+    def number():
+        token = nxt()
+        if not token.isascii() or not token.isdecimal():
+            raise ValueError("expected unsigned decimal")
+        return int(token)
+
+    n, num_primes = number(), number()
+    if n < 2 or n & (n - 1) or not num_primes:
+        raise ValueError("invalid vector shape")
     for _ in range(num_primes):
-        q.append(int(nxt()))
-        psi.append(int(nxt()))
-    assert nxt() == "COEFFS"
-    for _ in range(n):
-        coeffs.append(int(nxt()))
-    assert pos == len(tokens), "trailing tokens in vector file"
+        prime, root = number(), number()
+        if (prime in q or prime >= 2**63 or prime % (2*n) != 1 or not is_prime(prime)
+                or not 0 < root < prime or pow(root, n, prime) != prime - 1):
+            raise ValueError("invalid or duplicate prime or root")
+        q.append(prime)
+        psi.append(root)
+    if nxt() != "COEFFS":
+        raise ValueError("missing COEFFS")
+    product = math.prod(q)
+    coeffs = [number() for _ in range(n)]
+    if pos != len(tokens) or any(c >= product for c in coeffs):
+        raise ValueError("trailing tokens or coefficient outside [0,Q)")
     return n, q, psi, coeffs

@@ -84,7 +84,7 @@ operations and timing boundaries; do not divide those new GPU timings by an
 older or differently configured CPU measurement.
 
 The next rental has a [same-host comparison prepared offline](next-gpu-rental.md#compare-cpu-and-gpu-on-the-same-rental-host).
-It will run pinned OpenFHE and CUDA with the same seeded operands on that
+Only when explicitly selected, it runs pinned OpenFHE and CUDA with the same seeded operands on that
 machine, using two reversed passes and reporting full-call ratios separately
 from device-event timings. Its CPU baseline remains sequential; it will not
 establish the fastest possible CPU result. No timings from this new procedure

@@ -82,6 +82,11 @@ checks and CPU timing on the local host.
 
 Use `--benchmark-dimensions 65536 --benchmark-towers 3 40` for a bounded
 batch. Any K from 1 through 40 is selectable; the default samples seven counts.
+The resident chain and conversion benchmarks also accept K = 1 and K = 2.
+For these small inputs the benchmark caps its digit width at K. The conversion
+benchmark still uses three auxiliary P primes. This choice applies only to
+benchmark setup. A real Hybrid ciphertext keeps its full-context digit width.
+
 Match dimensions, tower counts, widths, warmups and samples across machines.
 Different platforms are not a same-host acceleration comparison.
 

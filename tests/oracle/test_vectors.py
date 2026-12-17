@@ -55,7 +55,6 @@ def main() -> int:
         )
     limb_outputs = limbs
 
-    oracle_limbs = []
     for k, (q, psi) in enumerate(zip(primes, psis)):
         a = [c % q for c in coeffs]
         want = negacyclic_ntt_naive(a, q, psi)
@@ -72,17 +71,13 @@ def main() -> int:
                 break
             print("CROSS-CHECK FAILED")
             return 1
-        oracle_limbs.append(want)
 
     # RNS composition: CRT the limbs position-wise and compare full-precision.
     for j in range(n):
         got_crt = crt_reconstruct(
             [limb_outputs[k][j] for k in range(len(primes))], primes
         )
-        want_crt = crt_reconstruct(
-            [oracle_limbs[k][j] for k in range(len(primes))], primes
-        )
-        if got_crt != want_crt:
+        if any(got_crt % q != limb_outputs[k][j] for k, q in enumerate(primes)):
             print(f"CRT RECONSTRUCTION MISMATCH at coeff {j}")
             return 1
 

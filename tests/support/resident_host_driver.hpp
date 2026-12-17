@@ -185,11 +185,12 @@ public:
   bool quiesce() noexcept override {
     ++trace->drains;
     if (!trace->allow_drain) return false;
-    try { through(queue_.size()); } catch (...) {}
+    try { through(queue_.size()); } catch (...) { failed_ = true; }
     // Unlike a failed CUDA context, this synchronous fake can prove cancellation.
     queue_.clear(); done_ = 0; return true;
   }
   void check_health() const override {
+    if (failed_) throw std::runtime_error("host test queue failed during execution");
     if (trace->cleanup_error) throw std::runtime_error("injected cleanup error");
   }
 };

@@ -58,13 +58,30 @@ constraint. The counts illustrate the calculation and are independent of
 the register counts in our compiled NTT.
 [NVIDIA CUDA Best Practices Guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/#occupancy)
 
+## Apply the calculation to our forward NTT
+
+The December 16 offline build for sm_89 reported **30 registers per thread**
+and zero spills in both default forward kernels. Each block has 256 threads,
+including the 128 that help load and store data but do no butterfly arithmetic.
+
+| Step | Calculation | Result |
+|---|---|---:|
+| Registers requested per block | 256 × 30 | 7,680 |
+| Blocks that fit by register count alone, before rounding | floor(65,536 ÷ 7,680) | 8 |
+| Blocks allowed by the thread limit | 1,536 ÷ 256 | 6 |
+| Warps in those six blocks | 6 × 8 | 48 |
+
+The smaller limit wins. Even if allocation rounded the example up to 32
+registers per thread, six blocks would fit the register budget. This tells us
+the theoretical ceiling. We still need a GPU profile to see how many warps
+were active and how much time they spent waiting for data.
+
 ## What to check in our NTT
 
 - **Register pressure.** Read the compiler's `ptxas` report for the actual
   kernel. If temporary values spill, it may move them to thread-local
-  memory, which can add memory traffic. Our offline CUDA 13.0 build
-  reported 30 registers per thread and zero spills for both forward
-  passes of the default NTT. Actual occupancy and time are measured on the GPU.
+  memory, which can add memory traffic. Check again after changing the
+  kernel or compiler.
 - **Shared memory.** A 256-value tile of 64-bit coefficients takes
   2 KiB before any additional kernel scratch. Ada has 100 KiB of shared
   memory per SM, with up to 99 KiB available to one block.

@@ -11,6 +11,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 
+from benchmark_report import validate_jsonl
 from benchmark_batch import atomic_json, check_vector, digest, vector_hashes, vector_name
 from gpu_session import NTT_SCHEDULES, ROOT
 
@@ -64,23 +65,55 @@ def trace_has_gpu_range(database):
     return ACCESS_KERNEL in trace_kernels(database, ACCESS_RANGE)
 
 
+def valid_revision(value):
+    return isinstance(value, str) and bool(re.fullmatch(r'[0-9a-f]{40}', value))
+
+
 def completed_profile(text):
-    # Nsight's own messages surround the executable's JSONL output.
-    records = []
-    for line in text.splitlines():
-        if line.startswith('{'):
-            try:
-                records.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
-    return (any(isinstance(row, dict) and row.get('type') == 'workload' and
-                row.get('profiled') is True and row.get('simulation') is not True and
-                row.get('transform_schedule') == 'group_twiddle_ct' and
-                (row.get('n'), row.get('towers')) == PROFILE_CELL[:2] and
-                isinstance(row.get('moduli'), list) and len(row['moduli']) == PROFILE_CELL[1] and
-                all(isinstance(q, int) and q.bit_length() == PROFILE_CELL[2] for q in row['moduli'])
-                for row in records) and
-            {'type': 'complete', 'operations': 3} in records)
+    """Validate the three instrumented operations separately from benchmark data."""
+    try:
+        rows = [json.loads(line) for line in text.splitlines() if line.lstrip().startswith('{')]
+        if not rows or not isinstance(rows[0], dict) or rows[0].pop('profiled', None) is not True:
+            return None
+        n, towers, bits = PROFILE_CELL
+        data = validate_jsonl('\n'.join(map(json.dumps, rows)), bits, n, towers,
+                              'host_wall_resident_chain')['workload']
+        if (data.get('simulation', False) is not False or data.get('seed') != 7492057 or
+                data.get('transform_schedule') != 'group_twiddle_ct' or
+                (data['warmups'], data['samples']) != (1, 2) or
+                len(set(data['moduli'])) != towers or
+                any(q % (2*n) != 1 or root >= q or pow(root, n, q) != q-1
+                    for q, root in zip(data['moduli'], data['roots']))):
+            return None
+        return {key: data[key] for key in ('n', 'towers', 'seed', 'moduli', 'roots', 'transform_schedule')}
+    except (ValueError, TypeError, KeyError, OverflowError, AttributeError):
+        return None
+
+
+def complete_timeline(database):
+    # Each of three chain operations has two measured samples. Each sample
+    # transforms both input polynomials, once each in the strided pass.
+    kernels = trace_kernels(database, 'ntt.sample')
+    if kernels.get(STRIDED_KERNEL, {}).get('launches') != 12:
+        return {}
+    try:
+        with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            windows = list(db.execute("""
+                SELECT r.start, r.end, (
+                    SELECT COUNT(*) FROM CUPTI_ACTIVITY_KIND_KERNEL k
+                    JOIN StringIds name ON name.id = k.shortName
+                    WHERE name.value = ? AND r.start <= k.start
+                          AND k.end <= r.end AND k.start < k.end)
+                FROM NVTX_EVENTS r LEFT JOIN StringIds s ON s.id = r.textId
+                WHERE COALESCE(r.text, s.value) = 'ntt.sample'
+                ORDER BY r.start
+            """, (STRIDED_KERNEL,)))
+    except sqlite3.Error:
+        return {}
+    if (len(windows) != 6 or any(count != 2 for _, _, count in windows)
+            or any(a[1] > b[0] for a, b in zip(windows, windows[1:]))):
+        return {}
+    return kernels
 
 
 def counter_launches(text, kernel, metrics):
@@ -123,6 +156,10 @@ def counter_launches(text, kernel, metrics):
                 (metrics != STRIDED_METRICS or numbers[STRIDED_METRICS[4]] > 0)):
             record = dict(launch=launch_id, kernel=name, metrics=numbers)
             if metrics == STRIDED_METRICS:
+                registers = numbers['launch__registers_per_thread']
+                if (numbers[STRIDED_METRICS[5]] > 100 or
+                        not registers.is_integer() or not 1 <= registers <= 255):
+                    continue
                 record['global_load_sectors_per_request'] = (
                     numbers[STRIDED_METRICS[3]] / numbers[STRIDED_METRICS[4]])
             result.append(record)
@@ -137,12 +174,15 @@ def summarize(directory):
         path = directory / (name + '.log')
         return path.read_text() if path.is_file() else ''
 
+    trace_workload = completed_profile(log('strided-trace'))
+    counter_workload = completed_profile(log('strided-counters'))
+
     def counters(name, kernel, metrics):
         if 'ERR_NVGPUCTRPERM' in log(name):
             return dict(status='BLOCKED', launches=[])
         launches = []
         capture = directory / (name + '.ncu-rep')
-        complete = name != 'strided-counters' or completed_profile(log(name))
+        complete = name != 'strided-counters' or bool(counter_workload and counter_workload == trace_workload)
         if (complete and outcomes.get(name) == outcomes.get(name + '-csv') == 'PASS' and
                 capture.is_file() and capture.stat().st_size):
             launches = counter_launches(log(name + '-csv'), kernel, metrics)
@@ -153,8 +193,8 @@ def summarize(directory):
              trace_has_gpu_range(directory / 'access-trace.sqlite'))
     timeline = {}
     if (outcomes.get('strided-trace') == outcomes.get('strided-trace-export') == 'PASS' and
-            completed_profile(log('strided-trace'))):
-        timeline = trace_kernels(directory / 'strided-trace.sqlite', 'ntt.sample')
+            trace_workload):
+        timeline = complete_timeline(directory / 'strided-trace.sqlite')
 
     def table_check(name, expected_line):
         exit_status = outcomes.get(name)
@@ -169,6 +209,7 @@ def summarize(directory):
     }
     return dict(source_commit=report.get('source_commit'), device=report.get('device'),
                 vector_sha256=report.get('vector_sha256'),
+                profile_workload=trace_workload if trace_workload == counter_workload else None,
                 trace='CONFIRMED' if trace else 'UNVERIFIED',
                 access=counters('access-counters', ACCESS_KERNEL, ACCESS_METRICS),
                 strided=counters('strided-counters', STRIDED_KERNEL, STRIDED_METRICS),
@@ -196,9 +237,17 @@ def compare_baseline(focused, baseline):
     relevant = [row for row in rows if row['operation'] == 'gpu_forward' and
                 row['timing'] in scopes and
                 (row['n'], row['towers'], row['prime_bits']) == PROFILE_CELL]
-    comparable = same_gpu_model and same_vector and {row['timing'] for row in relevant} == scopes
+    # analyze() has already revalidated the archived benchmark summaries
+    # against the raw measurements, including the parameter arrays.
+    report = json.loads((baseline / 'paired/group_twiddle_ct/report.json').read_text())
+    job = f'benchmark-n{n}-k{towers}-b{bits}-chain'
+    reference = report['benchmark_summaries'].get(job, {}).get('workload', {})
+    keys = ('n', 'towers', 'seed', 'moduli', 'roots', 'transform_schedule')
+    same_parameters = bool(reference and focused.get('profile_workload') ==
+                           {key: reference.get(key) for key in keys})
+    comparable = same_gpu_model and same_vector and same_parameters and {row['timing'] for row in relevant} == scopes
     return dict(
-        comparable_workload=comparable,
+        comparable_workload=comparable, same_profile_parameters=same_parameters,
         same_source=context['source_commit'] == focused.get('source_commit'),
         same_instance=bool(previous.get('uuid') and current.get('uuid') == previous['uuid']),
         same_driver=bool(previous.get('driver') and current.get('driver') == previous['driver']),
@@ -207,6 +256,7 @@ def compare_baseline(focused, baseline):
         baseline_forward_timings=relevant if comparable else [],
         ready_for_bottleneck_review=bool(
             comparable and
+            valid_revision(focused.get('source_commit')) and
             focused.get('trace') == 'CONFIRMED' and
             focused.get('access', {}).get('status') == 'CONFIRMED' and
             focused['strided']['status'] == focused['timeline']['status'] == 'CONFIRMED'),
@@ -321,6 +371,7 @@ def execute(batch, archive):
         table_checks_passed = all(status == 'PASS' for name in TABLE_CHECK_MARKERS
                                   for status in summary[name].values())
         if batch.report['status'] == 'FOCUSED_CHECKS_RECORDED' and (
+                not valid_revision(summary.get('source_commit')) or
                 summary['trace'] != 'CONFIRMED' or summary['access']['status'] != 'CONFIRMED' or
                 (not batch.args.access_only and (summary['strided']['status'] != 'CONFIRMED' or
                                                  summary['timeline']['status'] != 'CONFIRMED' or
