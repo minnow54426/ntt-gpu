@@ -207,11 +207,27 @@ commit and matching parameters from the validated resident chain. Check the
 reported revision against the intended build before accepting D14. For a standalone access check, replace `--focused` with
 `--access-only` and omit the prepared-vector and OpenFHE arguments.
 
-After transferring and verifying the archive, run `python3
-scripts/gpu_profile_probe.py /path/to/extracted/records` to reconstruct
-the summary from the raw evidence. Pass `--baseline /path/to/baseline/records`
-to validate the accepted timing records alongside the new capture. The
-report matches the card model, compute capability and exact vector hash,
+After transferring and verifying the archive, reconstruct the evidence
+locally. Use the source revision saved before the rental.
+
+```sh
+python3 scripts/gpu_profile_probe.py /path/to/extracted/records \
+  --expected-commit "$(cat "$FOCUSED_HANDOFF/SOURCE_COMMIT")" \
+  --baseline /path/to/baseline/records
+```
+
+A missing or mismatched recorded revision fails this command. The direct
+probe and the counter run must both print `PROFILE_PROBE_EXACT`. Each
+counter export must contain one matching launch.
+
+For one forward strided launch, 65,536 coefficients × 3 towers × 8 bytes
+give **1,572,864 coefficient input bytes**. The report divides measured
+global load sectors by this payload and separately by measured load
+requests. The sector count includes twiddle and modulus loads. The payload
+excludes those reads and all stores, so this ratio measures traffic per
+useful input byte. Use the raw counters for L2 sectors and DRAM bytes.
+
+The report matches the card model, compute capability and exact vector hash,
 and identifies changes in source revision, instance or driver. It keeps
 GPU-event and public-call timings separate. The report indicates whether
 the workload trace and strided counters are ready for review. The

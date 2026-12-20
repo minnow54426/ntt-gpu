@@ -146,6 +146,12 @@ class ProfileEvidenceTests(unittest.TestCase):
         )
         rows = probe.counter_launches(text, probe.STRIDED_KERNEL, probe.STRIDED_METRICS)
         self.assertEqual(rows[0]['global_load_sectors_per_request'], 8)
+        self.assertEqual(rows[0]['coefficient_input_bytes'], 1572864)
+        self.assertEqual(rows[0]['global_load_sectors_per_coefficient_input_byte'], 64 / 1572864)
+        for sectors, requests in [(0, 8), (64.5, 8), (64, 8.5), (64, 0)]:
+            raw = raw_csv(probe.STRIDED_KERNEL, probe.STRIDED_METRICS,
+                          [100, 256, 4096, sectors, requests, 50, 30])
+            self.assertFalse(probe.counter_launches(raw, probe.STRIDED_KERNEL, probe.STRIDED_METRICS))
         text = text.replace('0,8,', '1,8,', 1)
         self.assertEqual(probe.counter_launches(text, probe.STRIDED_KERNEL, probe.STRIDED_METRICS), [])
 
@@ -190,8 +196,7 @@ class FakeBatch:
                 status, result = 'FAIL', 'ERR_NVGPUCTRPERM\n'
             else:
                 (self.output / (name + '.ncu-rep')).write_bytes(b'fake capture')
-                if name == 'strided-counters':
-                    result = profile_stdout()
+                result = profile_stdout() if name == 'strided-counters' else 'PROFILE_PROBE_EXACT\n'
         elif name == 'access-counters-csv':
             result = raw_csv(probe.ACCESS_KERNEL, probe.ACCESS_METRICS, [1, 2, 3])
         elif name == 'strided-counters-csv':
@@ -264,6 +269,34 @@ class FocusedRunTests(unittest.TestCase):
             elif blocked:
                 self.assertEqual(summary['timeline']['status'], 'UNVERIFIED')
                 self.assertEqual(batch.report['status'], 'FOCUSED_CHECKS_WITH_LIMITATIONS')
+
+    def test_access_requires_exact_results_and_one_launch(self):
+        with tempfile.TemporaryDirectory() as directory, patch('builtins.print'):
+            batch = FakeBatch(Path(directory), access_only=True)
+            probe.execute(batch, lambda _: None)
+            for stage in ('access-exact', 'access-counters'):
+                path = batch.output / (stage + '.log')
+                path.write_text('missing marker')
+                self.assertEqual(probe.summarize(batch.output)['access']['status'], 'UNVERIFIED')
+                path.write_text('PROFILE_PROBE_EXACT\n')
+            csv_path = batch.output / 'access-counters-csv.log'
+            original = csv_path.read_text()
+            for extra in ('1,10,profile_probe,1,2,3', '1,10,profile_probe,1,2,n/a'):
+                csv_path.write_text(original + extra + '\n')
+                self.assertEqual(probe.summarize(batch.output)['access']['status'], 'UNVERIFIED')
+
+    def test_expected_revision(self):
+        with tempfile.TemporaryDirectory() as directory, patch('builtins.print'):
+            batch = FakeBatch(Path(directory), access_only=True)
+            probe.execute(batch, lambda _: None)
+            for revision in ('a'*40, 'b'*40, 'a'*7):
+                with patch.object(sys, 'argv', ['probe', str(batch.output), '--expected-commit', revision]):
+                    if revision == batch.report['source_commit']:
+                        probe.main()
+                    else:
+                        with patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit) as error:
+                            probe.main()
+                        self.assertEqual(error.exception.code, 2)
 
     def test_baseline_uses_exact_vector_and_identifies_separate_instances(self):
         with tempfile.TemporaryDirectory() as directory:

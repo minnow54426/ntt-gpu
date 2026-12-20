@@ -145,6 +145,10 @@ def counter_launches(text, kernel, metrics):
             values[row['Metric Name']] = row.get('Metric Value', '')
         else:
             values.update(row)
+    # Both captures request one launch. Reject mixed exports even when
+    # only one of their matching launches has a complete set of counters.
+    if len(launches) != 1:
+        return []
     result = []
     for (_, launch_id, name), values in launches.items():
         try:
@@ -160,8 +164,18 @@ def counter_launches(text, kernel, metrics):
                 if (numbers[STRIDED_METRICS[5]] > 100 or
                         not registers.is_integer() or not 1 <= registers <= 255):
                     continue
-                record['global_load_sectors_per_request'] = (
-                    numbers[STRIDED_METRICS[3]] / numbers[STRIDED_METRICS[4]])
+                sectors, requests = (numbers[key] for key in STRIDED_METRICS[3:5])
+                if not sectors or not sectors.is_integer() or not requests.is_integer():
+                    continue
+                # One forward_strided_group_kernel reads each uint64_t coefficient
+                # once. The sector counter also covers twiddle and modulus loads.
+                n, towers, _ = PROFILE_CELL
+                coefficient_bytes = n * towers * 8
+                record.update(
+                    global_load_sectors_per_request=sectors / requests,
+                    coefficient_input_bytes=coefficient_bytes,
+                    global_load_sectors_per_coefficient_input_byte=sectors / coefficient_bytes,
+                )
             result.append(record)
     return result
 
@@ -182,7 +196,12 @@ def summarize(directory):
             return dict(status='BLOCKED', launches=[])
         launches = []
         capture = directory / (name + '.ncu-rep')
-        complete = name != 'strided-counters' or bool(counter_workload and counter_workload == trace_workload)
+        if name == 'access-counters':
+            complete = (outcomes.get('access-exact') == 'PASS' and
+                        all('PROFILE_PROBE_EXACT' in log(stage).splitlines()
+                            for stage in ('access-exact', name)))
+        else:
+            complete = counter_workload and counter_workload == trace_workload
         if (complete and outcomes.get(name) == outcomes.get(name + '-csv') == 'PASS' and
                 capture.is_file() and capture.stat().st_size):
             launches = counter_launches(log(name + '-csv'), kernel, metrics)
@@ -388,8 +407,12 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('records', type=Path)
     cli.add_argument('--baseline', type=Path, help='Verified extracted full-batch records')
+    cli.add_argument('--expected-commit', help='Full source SHA from the prepared handoff')
     args = cli.parse_args()
     evidence = summarize(args.records)
+    if args.expected_commit is not None and (
+            not valid_revision(args.expected_commit) or args.expected_commit != evidence['source_commit']):
+        cli.error('Expected a full commit SHA matching the recorded source revision')
     if args.baseline:
         evidence['baseline_comparison'] = compare_baseline(evidence, args.baseline)
     print(json.dumps(evidence, indent=2))
